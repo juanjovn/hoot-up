@@ -40,8 +40,10 @@ enum Page: String, CaseIterable {
     var pending = Set<String>()
     var automatic = false { didSet { prefs.set(automatic, forKey: "automatic") } }
     var hours = 6 { didSet { prefs.set(hours, forKey: "hours") } }
+    private(set) var starting = true
     private var started = false
     private var allowed = false
+    private var lastXcodePreviews = false
     private var quitting = false
     private var worker: Task<Void, Never>?
     private var autoInProgress = false
@@ -85,6 +87,15 @@ enum Page: String, CaseIterable {
     func start() {
         guard !started else { return }
         started = true
+        Task {
+            await InstallerPrompt.offerIfNeeded()
+            guard !quitting else { return }
+            finishStarting()
+        }
+    }
+
+    private func finishStarting() {
+        starting = false
         allowed = !AppLocation.isTransient && prefs.bool(forKey: "allowedChecks")
         welcome = !allowed
         refreshOpen()
@@ -141,6 +152,7 @@ enum Page: String, CaseIterable {
     }
     func tick() {
         guard canCheck else { return }
+        if lastScan == nil { scan(); return }
         if hours > 0, let lastScan, Date().timeIntervalSince(lastScan) >= Double(hours) * 3600 {
             scan()
         } else {
@@ -161,16 +173,45 @@ enum Page: String, CaseIterable {
                                explicitlyQueued: pending.contains(item.id), hasError: errors[item.id] != nil,
                                running: isOpen(item), skipped: skipped[item.id])
         }
-        if !targets.isEmpty { begin(targets, scheduled: true) }
+        guard !targets.isEmpty else { return }
+        guard Finding.isFreshForScheduling(lastScan) else {
+            if hours > 0 { scan() }
+            else {
+                for item in targets {
+                    pending.remove(item.id)
+                    errors[item.id] = "This check expired. Check for updates again."
+                    retryOnScan.insert(item.id)
+                }
+            }
+            return
+        }
+        begin(targets, scheduled: true)
+    }
+
+    // A channel change refreshes only the catalog, without starting an update batch.
+    func refreshXcodeChannel() {
+        let previews = prefs.bool(forKey: "includeXcodePreviews")
+        guard allowed, !quitting, !scanning, lastXcodePreviews != previews else { return }
+        let xcodes = items.filter { $0.app.source == .xcode }.map(\.app)
+        guard !xcodes.isEmpty else { return }
+        lastXcodePreviews = previews
+        Task {
+            let findings = await XcodeCatalog.findings(xcodes, previews: previews)
+            guard !quitting, !scanning, lastXcodePreviews == previews else { return }
+            for finding in findings {
+                if let index = items.firstIndex(where: { $0.app == finding.app }) { items[index] = finding }
+            }
+        }
     }
 
     func scan() {
         guard canCheck else { return }
+        lastXcodePreviews = prefs.bool(forKey: "includeXcodePreviews")
         scanning = true
         scanned = 0
         total = 0
         Task {
-            let findings = await Scanner.scan { [weak self] count, total in
+            let findings = await Scanner.scan(includeXcodePreviews: lastXcodePreviews) { [weak self] count, total in
                 await self?.report(count, total)
             }
             refreshOpen()
@@ -189,6 +230,7 @@ enum Page: String, CaseIterable {
             }
             lastScan = Date()
             scanning = false
+            refreshXcodeChannel()
             runScheduled()
         }
     }
@@ -214,7 +256,7 @@ enum Page: String, CaseIterable {
         worker = Task {
             defer { active = nil; queue = []; worker = nil; autoInProgress = false; refreshOpen() }
             for item in targets {
-                if Task.isCancelled { break }
+                if Task.isCancelled || (scheduled && !Finding.isFreshForScheduling(lastScan)) { break }
                 if scheduled && (!item.permitsAuto || (!pending.contains(item.id) && (!automatic || excluded.contains(item.id)))) { continue }
                 if isSkipped(item) || !item.canInstall { continue }
                 autoInProgress = scheduled && !pending.contains(item.id)
@@ -225,17 +267,36 @@ enum Page: String, CaseIterable {
                 step = "Preparing"
                 do {
                     try await Installer.install(item) { [weak self] status in await self?.progress(status) }
-                    let to = item.release?.version ?? ""
-                    record(item, "\(item.app.version) → \(to)", success: true)
-                    if let index = items.firstIndex(where: { $0.id == item.id }) {
-                        items[index] = item.afterUpdate()
+                    let result = item.afterUpdate()
+                    if let index = items.firstIndex(where: { $0.id == item.id }) { items[index] = result }
+                    if result.status == .current {
+                        let sameVersion = item.app.version == result.app.version
+                        let from = sameVersion ? "Build " + item.app.build : item.app.version
+                        let to = sameVersion ? "Build " + result.app.build : result.app.version
+                        record(item, "\(from) → \(to)", success: true)
+                    } else {
+                        record(item, result.detail, success: false)
                     }
+                } catch let recovery as RecoveryRequired {
+                    automatic = false
+                    pending.removeAll()
+                    let message = recovery.localizedDescription
+                    record(item, message, success: false)
+                    if let index = items.firstIndex(where: { $0.id == item.id }) {
+                        items[index].status = .failed("Check the recovery copy")
+                    }
+                    errors[item.id] = message
+                    break
                 } catch {
-                    if Task.isCancelled { break }
+                    if error is CancellationError || (Task.isCancelled && error is URLError) { break }
                     if error is URLError { retryOnScan.insert(item.id) }
                     if error is ReplacementDenied { blocked.insert(item.id) }
-                    errors[item.id] = error.localizedDescription
-                    record(item, error.localizedDescription, success: false)
+                    // A system error can contain a signed URL or a temporary path.
+                    let message = (error as? HootUpKit.Issue)?.errorDescription
+                        ?? (error as? ReplacementDenied)?.errorDescription
+                        ?? (error is URLError ? "Download failed. Check your connection." : "Update failed. Check again or use the app’s updater.")
+                    errors[item.id] = message
+                    record(item, message, success: false)
                 }
                 queue.remove(item.id)
             }

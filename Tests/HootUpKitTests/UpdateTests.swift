@@ -67,6 +67,17 @@ private func entry(_ build: Int, _ version: String = "1.3", _ info: String = "",
     #expect(throws: Issue.self) { try Sparkle.check(feed(entry(13)), app: app) }
 }
 
+@Test func signedBuildNumberIsNotAnApprovedMarketingVersion() throws {
+    let signer = Curve25519.Signing.PrivateKey()
+    let app = sample(key: signer.publicKey.rawRepresentation, bind: true)
+    let item = entry(13).replacingOccurrences(of: #"sparkle:shortVersionString="1.3""#, with: "")
+    let status = try Sparkle.check(feed(item, key: signer), app: app)
+    let result = Finding(app: app, status: status)
+    #expect(result.release?.version == "Build 13")
+    #expect(result.release?.usesBuildAsVersion == true)
+    #expect(result.checked && !result.canInstall && !result.permitsAuto)
+}
+
 @Test func respectsReviewBoundaries() throws {
     let app = sample()
     for data in try [feed(entry(21, "2.1")), feed(entry(14, "1.4", "<sparkle:phasedRolloutInterval>10</sparkle:phasedRolloutInterval>"))] {

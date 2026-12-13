@@ -10,11 +10,13 @@ public struct Issue: LocalizedError, Sendable {
 struct Version: Comparable, Sendable {
     let parts: [Int]
     init?(_ value: String) {
+        guard value.utf8.count <= 128 else { return nil }
         let cleaned = value.hasPrefix("Build ") ? String(value.dropFirst(6)) : value
-        let fields = cleaned.split(separator: ".", omittingEmptySubsequences: false)
+        guard cleaned.utf8.allSatisfy({ (48...57).contains($0) || $0 == 46 }) else { return nil }
+        let fields = cleaned.split(separator: ".", maxSplits: 12, omittingEmptySubsequences: false)
+        guard (1...12).contains(fields.count), fields.allSatisfy({ (1...19).contains($0.utf8.count) }) else { return nil }
         var numbers = fields.compactMap { Int($0) }
-        guard !fields.isEmpty, fields.count <= 12, numbers.count == fields.count,
-              cleaned.utf8.allSatisfy({ (48...57).contains($0) || $0 == 46 }) else { return nil }
+        guard numbers.count == fields.count else { return nil }
         while numbers.count > 1 && numbers.last == 0 { numbers.removeLast() }
         parts = numbers
     }
@@ -27,7 +29,7 @@ struct Version: Comparable, Sendable {
 
 public enum Source: String, Sendable, CaseIterable {
     case sparkle = "Sparkle", store = "App Store", catalog = "Cask catalog", brew = "Homebrew"
-    case setapp = "Setapp", system = "macOS", other = "In app"
+    case xcode = "Xcode", setapp = "Setapp", system = "macOS", other = "In app"
 }
 
 public struct LocalApp: Identifiable, Sendable, Equatable {
@@ -88,7 +90,7 @@ public struct Finding: Identifiable, Sendable, Equatable {
         guard case let .update(item) = status else { return nil }
         return item
     }
-    public var canInstall: Bool { release?.file != nil }
+    public var canInstall: Bool { release?.file != nil && release?.usesBuildAsVersion == false }
     public func isSkipped(version: String?) -> Bool {
         guard let release else { return false }
         return release.key == version
@@ -98,8 +100,15 @@ public struct Finding: Identifiable, Sendable, Equatable {
         guard permitsAuto, !running, !isSkipped(version: skipped) else { return false }
         return explicitlyQueued || (automatic && !excluded && !hasError)
     }
+    /// Never reuse a previous day's approval for an unattended installation.
+    public static func isFreshForScheduling(_ checked: Date?, now: Date = Date()) -> Bool {
+        guard let checked else { return false }
+        return (0..<(24 * 60 * 60.0)).contains(now.timeIntervalSince(checked))
+    }
+
     public func afterUpdate() -> Finding {
-        guard let next = Inventory.inspect(app.url), next.bundleID == app.bundleID, next != app else {
+        guard let release, let next = Inventory.inspect(app.url), next.bundleID == app.bundleID,
+              (try? Installer.verifyVersions(next, app: app, release: release)) != nil else {
             return Finding(app: app, status: .failed("Check again to refresh the installed version"))
         }
         return Finding(app: next, status: .current)

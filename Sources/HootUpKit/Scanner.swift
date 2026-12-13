@@ -1,13 +1,23 @@
 import Foundation
 
 final class HTTPS: NSObject, URLSessionDownloadDelegate {
+    enum Lookup: String, Sendable {
+        case xcode = "xcodereleases.com"
+        case apple = "itunes.apple.com"
+        case homebrew = "formulae.brew.sh"
+    }
+
     static let maxArchiveSize: Int64 = 2_000_000_000
     private static let maxMetadataSize = 6_000_000
     private static let metadataSession = session(resourceTimeout: 35)
     private static let downloadSession = session(resourceTimeout: 600)
     private let limit: Int64
+    private let lookup: Lookup?
 
-    private init(limit: Int64) { self.limit = limit }
+    private init(limit: Int64, lookup: Lookup? = nil) {
+        self.limit = limit
+        self.lookup = lookup
+    }
 
     private static func session(resourceTimeout: TimeInterval) -> URLSession {
         let config = URLSessionConfiguration.ephemeral
@@ -20,15 +30,24 @@ final class HTTPS: NSObject, URLSessionDownloadDelegate {
         return URLSession(configuration: config)
     }
 
+    /// Catalog requests carry app identifiers. Keep those requests on the
+    /// original service across every hop. Publisher feeds can use HTTPS CDNs.
+    static func permits(_ url: URL?, lookup: Lookup?) -> Bool {
+        guard let destination = URL.web(url?.absoluteString) else { return false }
+        guard let lookup else { return true }
+        return destination.host?.lowercased() == lookup.rawValue && destination.absoluteString.utf8.count <= 2048
+    }
+
     func urlSession(_ session: URLSession, task: URLSessionTask,
                     willPerformHTTPRedirection response: HTTPURLResponse,
                     newRequest request: URLRequest) async -> URLRequest? {
-        URL.web(request.url?.absoluteString) == nil ? nil : request
+        Self.permits(request.url, lookup: lookup) ? request : nil
     }
 
-    static func metadata(_ url: URL) async throws -> Data {
-        guard URL.web(url.absoluteString) != nil else { throw Issue("Unsupported update URL") }
-        let (bytes, response) = try await metadataSession.bytes(from: url, delegate: HTTPS(limit: Int64(maxMetadataSize)))
+    static func metadata(_ url: URL, lookup: Lookup? = nil) async throws -> Data {
+        guard permits(url, lookup: lookup) else { throw Issue("Unsupported update URL") }
+        let delegate = HTTPS(limit: Int64(maxMetadataSize), lookup: lookup)
+        let (bytes, response) = try await metadataSession.bytes(from: url, delegate: delegate)
         defer { bytes.task.cancel() }
         guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw Issue("Update service unavailable") }
         guard response.expectedContentLength <= maxMetadataSize else { throw Issue("Response too large") }
@@ -40,14 +59,16 @@ final class HTTPS: NSObject, URLSessionDownloadDelegate {
         return result
     }
 
-    static func download(_ file: PackageFile) async throws -> (URL, URLResponse) {
+    static func download(_ file: PackageFile, budget: Int64 = maxArchiveSize) async throws -> (URL, URLResponse) {
         guard URL.web(file.url.absoluteString) != nil else { throw Issue("Unsupported download URL") }
-        let limit = file.size ?? maxArchiveSize
+        let limit = file.size ?? min(budget, maxArchiveSize)
         guard (1...maxArchiveSize).contains(limit) else { throw Issue("Unsupported download size") }
+        guard limit <= budget else { throw Issue("Free up space before downloading.") }
         let request = URLRequest(url: file.url, timeoutInterval: 100)
         do {
             return try await downloadSession.download(for: request, delegate: HTTPS(limit: limit))
         } catch let error as URLError where error.code == .cancelled && !Task.isCancelled {
+            if file.size == nil && budget < maxArchiveSize { throw Issue("Free up space before downloading.") }
             throw Issue("Download exceeded the expected size.")
         }
     }
@@ -72,7 +93,8 @@ public enum Scanner {
                 let status = try Sparkle.check(try await HTTPS.metadata(url), app: app)
                 if app.source == .brew, case .update(let r) = status {
                     return .update(Release(version: r.version, build: r.build, notes: r.notes, file: nil,
-                                           manualReason: "Managed by Homebrew"))
+                                           manualReason: "Managed by Homebrew", manualOnly: true,
+                                           usesBuildAsVersion: r.usesBuildAsVersion))
                 }
                 return status
             }
@@ -82,7 +104,8 @@ public enum Scanner {
                   let url = URL.web("https://formulae.brew.sh/api/cask/\(token).json") else {
                 return .managed("Check in the app")
             }
-            return try Catalog.check(try await HTTPS.metadata(url), token: token, app: app)
+            return try Catalog.check(try await HTTPS.metadata(url, lookup: .homebrew), token: token, app: app)
+        case .xcode: return .managed("Check Xcode downloads")
         case .system: return .managed("Managed by Software Update")
         case .setapp: return .managed("Managed by Setapp")
         case .store: return .managed("Check in the App Store")
@@ -90,35 +113,73 @@ public enum Scanner {
         }
     }
 
-    private static func store(_ apps: [LocalApp]) async throws -> [Finding] {
+    static func validStoreID(_ id: String) -> Bool {
+        guard (3...255).contains(id.utf8.count) else { return false }
+        let parts = id.split(separator: ".", omittingEmptySubsequences: false)
+        return parts.count > 1 && parts.allSatisfy { part in
+            !part.isEmpty && part.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-") }
+        }
+    }
+
+    static func storeURL(_ apps: [LocalApp]) -> URL? {
+        guard let first = apps.first, apps.count <= 20,
+              apps.allSatisfy({ $0.source == .store && $0.wrapped == first.wrapped && validStoreID($0.bundleID) })
+        else { return nil }
         let ids = apps.map(\.bundleID).joined(separator: ",")
         let country = Locale.current.region?.identifier ?? "US"
-        let entity = apps.first?.wrapped == true ? "software" : "macSoftware"
+        let entity = first.wrapped ? "software" : "macSoftware"
         var parts = URLComponents(string: "https://itunes.apple.com/lookup")!
         parts.queryItems = [URLQueryItem(name: "bundleId", value: ids), URLQueryItem(name: "country", value: country),
                             URLQueryItem(name: "entity", value: entity), URLQueryItem(name: "limit", value: "100")]
-        guard let url = parts.url else { throw Issue("Invalid App Store request") }
-        let results = try JSONDecoder().decode(Store.Response.self, from: try await HTTPS.metadata(url)).results
+        guard let url = parts.url, HTTPS.permits(url, lookup: .apple) else { return nil }
+        return url
+    }
+
+    private static func store(_ apps: [LocalApp]) async throws -> [Finding] {
+        guard let url = storeURL(apps) else { throw Issue("Invalid App Store request") }
+        let results = try JSONDecoder().decode(Store.Response.self, from: try await HTTPS.metadata(url, lookup: .apple)).results
         return apps.map { Finding(app: $0, status: Store.check(results, app: $0)) }
     }
 
-    public static func scan(progress: @Sendable (Int, Int) async -> Void = { _, _ in }) async -> [Finding] {
-        let apps = Inventory.apps()
-        var batches = apps.filter { $0.source != .store }.map { [$0] }
+    /// Split before reaching the encoded URL limit. A missing receipt or
+    /// malformed ID stays visible locally without invalidating the other apps.
+    static func storeBatches(_ apps: [LocalApp]) -> (batches: [[LocalApp]], unchecked: [Finding]) {
+        var batches = [[LocalApp]]()
+        var unchecked = [Finding]()
         for wrapped in [true, false] {
-            let group = apps.filter { $0.source == .store && $0.wrapped == wrapped }
-            for start in stride(from: 0, to: group.count, by: 20) {
-                batches.append(Array(group[start..<min(start + 20, group.count)]))
+            var batch = [LocalApp]()
+            for app in apps where app.source == .store && app.wrapped == wrapped {
+                guard validStoreID(app.bundleID), Inventory.hasStoreMarker(app) else {
+                    unchecked.append(Finding(app: app, status: .managed("Check in the App Store")))
+                    continue
+                }
+                if !batch.isEmpty && storeURL(batch + [app]) == nil {
+                    batches.append(batch)
+                    batch.removeAll(keepingCapacity: true)
+                }
+                batch.append(app)
             }
+            if !batch.isEmpty { batches.append(batch) }
         }
-        await progress(0, apps.count)
-        var findings: [Finding] = []
+        return (batches, unchecked)
+    }
+
+    public static func scan(includeXcodePreviews: Bool = false,
+                            progress: @Sendable (Int, Int) async -> Void = { _, _ in }) async -> [Finding] {
+        let apps = Inventory.apps()
+        let storeGroups = storeBatches(apps)
+        let xcodes = apps.filter { $0.source == .xcode }
+        var batches = apps.filter { $0.source != .store && $0.source != .xcode }.map { [$0] } + storeGroups.batches
+        if !xcodes.isEmpty { batches.append(xcodes) }
+        var findings = storeGroups.unchecked
+        await progress(findings.count, apps.count)
         await withTaskGroup(of: [Finding].self) { group in
             var iterator = batches.makeIterator()
             func next() {
                 guard let batch = iterator.next(), let app = batch.first else { return }
                 group.addTask {
                     do {
+                        if app.source == .xcode { return await XcodeCatalog.findings(batch, previews: includeXcodePreviews) }
                         if app.source == .store { return try await store(batch) }
                         let status = try await check(app)
                         if case let .update(r) = status, r.file != nil, !Installer.canReplace(app) {
@@ -128,7 +189,9 @@ public enum Scanner {
                         }
                         return [Finding(app: app, status: status)]
                     } catch {
-                        return batch.map { Finding(app: $0, status: .failed(error.localizedDescription)) }
+                        let reason = (error as? Issue)?.errorDescription
+                            ?? (error is URLError ? "Couldn’t reach the update service" : "Couldn’t read this update source")
+                        return batch.map { Finding(app: $0, status: .failed(reason)) }
                     }
                 }
             }

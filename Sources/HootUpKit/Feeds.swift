@@ -69,7 +69,8 @@ enum Sparkle {
             guard attr("sparkle:deltaFrom") == nil, (attr("sparkle:os") ?? "macos") == "macos",
                   let build = field("sparkle:version") ?? attr("sparkle:version"), let numeric = Version(build),
                   url != nil || needsHandoff || URL.web(field("link")) != nil else { continue }
-            let short = field("sparkle:shortVersionString") ?? attr("sparkle:shortVersionString")
+            let short = (field("sparkle:shortVersionString") ?? attr("sparkle:shortVersionString"))
+                .flatMap { $0.isEmpty ? nil : $0 }
             if let short, Version(short) == nil { continue }
             let filename = url?.lastPathComponent ?? ""
             #if arch(arm64)
@@ -94,7 +95,9 @@ enum Sparkle {
             let hardware = field("sparkle:hardwareRequirements")
             let length = attr("length").flatMap(Int64.init).flatMap { $0 > 0 ? $0 : nil }
             var file: PackageFile?
-            if !needsHandoff, !needsIntermediate, let url, let key = app.key, key.count == 32,
+            // A build identifies the archive but cannot tell the user which
+            // marketing version they would approve, even for a signed archive.
+            if short != nil, !needsHandoff, !needsIntermediate, let url, let key = app.key, key.count == 32,
                let encoded = attr("sparkle:edSignature"), let sig = Data(base64Encoded: encoded), sig.count == 64,
                let kind = PackageFile.Kind(rawValue: url.pathExtension.lowercased()),
                (attr("sparkle:installationType") ?? field("sparkle:installationType") ?? "application") == "application",
@@ -102,8 +105,10 @@ enum Sparkle {
                 file = PackageFile(url: url, proof: .ed25519(key: key, signature: sig), kind: kind, size: length)
             }
             let notes = URL.web(field("sparkle:releaseNotesLink") ?? field("sparkle:fullReleaseNotesLink"))
-            let release = Release(version: short ?? build, build: build, notes: notes, file: file,
-                                  manualReason: file == nil ? "Use the app’s own updater" : nil,
+            let buildLabel = build.hasPrefix("Build ") ? build : "Build \(build)"
+            let handoff = short == nil ? "Only a build number is available. Use the app’s own updater." : "Use the app’s own updater"
+            let release = Release(version: short ?? buildLabel, build: build, notes: notes, file: file,
+                                  manualReason: file == nil ? handoff : nil,
                                   manualOnly: phased || short == nil, usesBuildAsVersion: short == nil)
             // A newer build may first require a lower one from the same feed.
             if needsIntermediate {

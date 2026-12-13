@@ -6,6 +6,7 @@ struct Preferences: View {
     @Bindable var model: Library
     @Environment(\.dismiss) var dismiss
     @AppStorage("showMenu") var showMenu = true
+    @AppStorage("includeXcodePreviews") private var includeXcodePreviews = false
     @State private var login = SMAppService.mainApp.status == .enabled
     @State private var problem: String?
     var body: some View {
@@ -51,13 +52,19 @@ struct Preferences: View {
                         Button("Restore Skipped Versions") { model.skipped.removeAll() }
                     }
                 }
+                Section("Xcode") {
+                    Toggle("Include betas and release candidates", isOn: $includeXcodePreviews)
+                    Text("Check Xcode Releases for builds compatible with this Mac. Download Xcode from Apple and keep your other versions installed.")
+                        .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    Link("Open Apple Developer Downloads", destination: XcodeCatalog.downloads)
+                }
                 Section("Other sources") {
                     Text("For App Store apps, open App Store → Settings and turn on Automatic Updates. Setapp handles its own library.")
                         .fixedSize(horizontal: false, vertical: true)
                     Button("Open App Store") { NSWorkspace.shared.open(URL(string: "macappstore://showUpdatesPage")!) }
                 }
                 Section("Privacy") {
-                    Text("Checks contact app publishers, Apple for App Store identifiers, and Homebrew for selected catalog entries. History stays on this Mac.")
+                    Text("Checks contact publishers, Apple for App Store IDs, Homebrew for catalog entries and Xcode Releases when Xcode is installed. History stays on this Mac.")
                         .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
             }.formStyle(.grouped)

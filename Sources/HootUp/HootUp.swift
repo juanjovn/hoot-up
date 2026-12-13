@@ -35,8 +35,8 @@ struct HootUpApp: App {
         .commands {
             CommandGroup(replacing: .appSettings) {
                 Button("Settings…") { library.settings = true }
-                    .keyboardShortcut(",").disabled(library.welcome || !library.review.isEmpty)
-                Button("App Management…") { AccessGuide.show() }.disabled(library.welcome)
+                    .keyboardShortcut(",").disabled(library.starting || library.welcome || !library.review.isEmpty)
+                Button("App Management…") { AccessGuide.show() }.disabled(library.starting || library.welcome)
             }
             CommandGroup(replacing: .newItem) {
                 Button("Check for Updates") { library.scan() }
@@ -79,7 +79,7 @@ struct QuickMenu: View {
             model.request(model.ready, alwaysReview: true)
         }.disabled(!model.canCheck || model.ready.isEmpty)
         Divider()
-        Button("Settings…") { show(); model.settings = true }.disabled(model.welcome || !model.review.isEmpty)
+        Button("Settings…") { show(); model.settings = true }.disabled(model.starting || model.welcome || !model.review.isEmpty)
         Button("Quit Hoot-Up") { NSApp.terminate(nil) }.disabled(model.active != nil)
     }
 }

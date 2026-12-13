@@ -47,13 +47,27 @@ private func fullRelease(_ version: String, rules: String = "") -> String {
         <item><sparkle:version>1.9</sparkle:version><link>https://example.org/upgrade</link></item>
         """
     let information = fullRelease("1.9", rules: "<sparkle:informationalUpdate/>")
-    for item in [website, information] {
+    for (item, expected) in [(website, "Build 1.9"), (information, "1.9")] {
         let result = try checkFeed(fullRelease("1.8") + item)
-        #expect(result.release?.version == "1.9")
+        #expect(result.release?.version == expected)
         #expect(!result.canInstall && !result.permitsAuto)
     }
     let unsafe = website.replacingOccurrences(of: "https://", with: "http://")
     #expect(throws: HootUpKit.Issue.self) { _ = try checkFeed(unsafe) }
+}
+
+@Test func missingMarketingVersionsAlwaysHandOffToPublisher() throws {
+    let short = "<sparkle:shortVersionString>42</sparkle:shortVersionString>"
+    for replacement in ["", "<sparkle:shortVersionString/>"] {
+        let feed = fullRelease("42").replacingOccurrences(of: short, with: replacement)
+        let result = try checkFeed(feed)
+        let release = try #require(result.release)
+        #expect(release.build == "42")
+        #expect(release.version == "Build 42")
+        #expect(release.usesBuildAsVersion && release.manualOnly)
+        #expect(result.detail.contains("own updater"))
+        #expect(!result.canInstall && !result.permitsAuto)
+    }
 }
 
 @Test func publisherCanLimitInformationalHandoffToSpecificBuilds() throws {

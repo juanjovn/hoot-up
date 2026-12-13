@@ -9,7 +9,8 @@ fi
 Scripts/build.sh
 app=dist/Hoot-Up.app
 version="$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")"
-dmg="dist/Hoot-Up-$version.dmg"
+build="$(plutil -extract CFBundleVersion raw "$app/Contents/Info.plist")"
+dmg="dist/Hoot-Up-$version-build.$build.dmg"
 stage="$(mktemp -d "$PWD/.build/dmg.XXXXXX")"
 trap 'rm -rf "$stage"' EXIT
 xcrun swift Scripts/InstallerBackground.swift

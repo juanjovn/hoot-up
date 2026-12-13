@@ -38,24 +38,51 @@ public enum Inventory {
          .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }
 
+    /// Keep a possible store app out of direct installs, but require a real
+    /// store marker before sending its identifier to Apple. Never read receipts.
+    static func hasStoreMarker(_ app: LocalApp) -> Bool {
+        guard app.source == .store else { return false }
+        func marker(_ path: String) -> Bool {
+            let file = app.url.resolvingSymlinksInPath().appendingPathComponent(path)
+            guard file.resolvingSymlinksInPath().path == file.path,
+                  let values = try? file.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]) else { return false }
+            return values.isRegularFile == true && (values.fileSize ?? 0) > 0
+        }
+        if marker("Contents/_MASReceipt/receipt") { return true }
+        return app.wrapped && marker("Wrapper/iTunesMetadata.plist") && marker("Wrapper/BundleMetadata.plist")
+    }
+
     static func inspect(_ url: URL, cask: String? = nil) -> LocalApp? {
-        let plist = url.appendingPathComponent("Contents/Info.plist")
+        let bundle = url.resolvingSymlinksInPath()
+        let plist = bundle.appendingPathComponent("Contents/Info.plist")
         let wrapped = !fm.fileExists(atPath: plist.path)
-        let info = wrapped ? contents(url.appendingPathComponent("Wrapper"))
-            .first(where: { $0.pathExtension == "app" })?.appendingPathComponent("Info.plist") : plist
-        guard let info, let attributes = try? info.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]),
+        let components: [String]
+        if wrapped {
+            guard Installer.realFile(["Wrapper"], in: bundle),
+                  let nested = contents(bundle.appendingPathComponent("Wrapper"))
+                    .first(where: { $0.pathExtension == "app" }) else { return nil }
+            components = ["Wrapper", nested.lastPathComponent, "Info.plist"]
+        } else {
+            components = ["Contents", "Info.plist"]
+        }
+        let info = bundle.appendingPathComponent(components.joined(separator: "/"))
+        guard Installer.realFile(components, in: bundle),
+              let attributes = try? info.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]),
               attributes.isRegularFile == true, let size = attributes.fileSize, size <= 8_000_000,
               let data = try? Data(contentsOf: info),
               let p = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
               let id = p["CFBundleIdentifier"] as? String, !id.isEmpty else { return nil }
         let name = url.deletingPathExtension().lastPathComponent
         let version = p["CFBundleShortVersionString"] as? String ?? p["CFBundleVersion"] as? String ?? "—"
-        let build = p["CFBundleVersion"] as? String ?? version
+        let xcode = id == "com.apple.dt.Xcode" && !wrapped
+        let build = xcode ? (XcodeCatalog.productBuild(in: bundle) ?? "") : (p["CFBundleVersion"] as? String ?? version)
         let key = (p["SUPublicEDKey"] as? String).flatMap { Data(base64Encoded: $0.trimmingCharacters(in: .whitespacesAndNewlines)) }
         let feed = URL.web(p["SUFeedURL"] as? String)
         let needsSignedFeed = p["SURequireSignedFeed"] as? Bool == true || p["SURequireFeedBundleIdentifier"] as? Bool == true
         let source: Source
-        if id == "com.setapp.DesktopClient" || url.deletingLastPathComponent().lastPathComponent == "Setapp" {
+        if xcode {
+            source = .xcode
+        } else if id == "com.setapp.DesktopClient" || url.deletingLastPathComponent().lastPathComponent == "Setapp" {
             source = .setapp
         } else if wrapped || fm.fileExists(atPath: url.appendingPathComponent("Contents/_MASReceipt/receipt").path) {
             source = .store

@@ -54,10 +54,11 @@ struct MainView: View {
         .ignoresSafeArea(.container, edges: .top)
         .frame(minWidth: 565, minHeight: 535)
         .onChange(of: model.page) { _, _ in model.query = ""; filter = nil }
+        .disabled(model.starting)
         .sheet(isPresented: $model.welcome, onDismiss: { model.dismissWelcome() }) {
             Welcome(onContinue: { model.allowChecks() })
         }
-        .sheet(isPresented: $model.settings) { Preferences(model: model) }
+        .sheet(isPresented: $model.settings, onDismiss: { model.refreshXcodeChannel() }) { Preferences(model: model) }
         .alert("Turn on automatic updates?", isPresented: $model.confirmAuto) {
             Button("Turn On") { model.confirmAuto = false; model.automatic = true; model.runScheduled() }
             Button("Cancel", role: .cancel) {}
@@ -76,7 +77,7 @@ struct MainView: View {
             rows("Ready to update", model.ready.filter(model.matches))
             rows("In use", model.inUse.filter(model.matches))
             let elsewhere = model.elsewhere.filter(model.matches)
-            rows("Finish elsewhere", elsewhere, explanation: "Use the app or its store to install these updates. Hoot-Up leaves them out of batches.")
+            rows("Finish elsewhere", elsewhere, explanation: "Use the linked store, developer or package manager. Hoot-Up leaves these updates out of batches.")
         } else if model.query.isEmpty {
             if model.scanning {
                 empty("Looking for updates", icon: "magnifyingglass", detail: "Checking each app’s update source.")
@@ -194,10 +195,11 @@ struct AppRow: View {
                     }
                 }
                 HStack(spacing: 6) {
-                    Text(app.version).foregroundStyle(.secondary)
+                    Text(app.source == .xcode && !app.build.isEmpty ? "\(app.version) (\(app.build))" : app.version)
+                        .foregroundStyle(.secondary)
                     if let release = item.release {
                         Image(systemName: "arrow.forward").font(.system(size: 10, weight: .medium)).foregroundStyle(.secondary)
-                        Text(release.version == app.version ? "Build " + (release.build ?? release.version) : release.version)
+                        Text(app.source != .xcode && release.version == app.version ? "Build " + (release.build ?? release.version) : release.version)
                             .foregroundStyle(Color.accentColor).fontWeight(.medium)
                     } else if item.status != .current {
                         Text("·").foregroundStyle(.secondary)
@@ -275,6 +277,9 @@ struct AppRow: View {
             }
         } else if item.status == .current {
             Label("Current", systemImage: "checkmark").font(.callout).foregroundStyle(.secondary)
+        } else if app.source == .xcode {
+            Link("Apple ↗", destination: XcodeCatalog.downloads)
+                .help("Find Xcode on Apple Developer Downloads")
         } else if let token = app.cask, item.release != nil {
             Button(copied ? "Copied" : "Copy Command") {
                 NSPasteboard.general.clearContents()

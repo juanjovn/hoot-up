@@ -4,6 +4,13 @@ import Darwin
 import Foundation
 import Security
 
+public struct RecoveryRequired: LocalizedError, Sendable {
+    let folder: String
+    public var errorDescription: String? {
+        "The exchange completed, but verification failed. Automatic updates are off. Check the app and recovery copy in ~/Library/Application Support/Hoot-Up/Backups/\(folder)."
+    }
+}
+
 public struct ReplacementDenied: LocalizedError, Sendable {
     public var errorDescription: String? {
         "macOS denied access. Check App Management, then retry or use the app’s own updater."
@@ -24,23 +31,26 @@ public enum Installer {
     }
 
     private static func process(_ item: Finding, install: Bool, progress: Update) async throws {
-        guard let release = item.release, let file = release.file,
+        guard let release = item.release, !release.usesBuildAsVersion, let file = release.file,
               item.app.source == .sparkle || item.app.source == .catalog else {
             throw Issue("Use the app’s own updater.")
         }
         let app = item.app
         try preflight(app, installing: install)
         let original = try validateSigner(at: app.url)
-        let originalNode = try fm.attributesOfItem(atPath: app.url.path)[.systemFileNumber] as? NSNumber
+        let originalNode = try FileID(app.url)
         let scratch = fm.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent("Hoot-Up-" + UUID().uuidString)
         try fm.createDirectory(at: scratch, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
-        defer { try? fm.removeItem(at: scratch) }
+        defer { cleanup(scratch) }
 
         let archive = scratch.appendingPathComponent("release." + file.kind.rawValue)
         await progress("Downloading")
-        let (temp, response) = try await HTTPS.download(file)
+        let budget = try downloadBudget(available: availableBytes(scratch), declaredSize: file.size)
+        let (temp, response) = try await HTTPS.download(file, budget: budget)
         defer { try? fm.removeItem(at: temp) }
         guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw Issue("Download unavailable. Try again later.") }
+        let actualSize = try temp.resourceValues(forKeys: [.fileSizeKey]).fileSize
+        guard let actualSize, Int64(actualSize) <= budget else { throw Issue("Download exceeded the available space.") }
         try fm.moveItem(at: temp, to: archive)
         try Task.checkCancellation()
         await progress("Checking download")
@@ -49,15 +59,16 @@ public enum Installer {
         await progress("Unpacking")
         let candidate = try stage(file.kind, archive: archive, directory: scratch, app: app)
         await progress("Verifying app")
-        try verifyCandidate(candidate, app: app, release: release, original: original)
+        let verified = try verifyCandidate(candidate, app: app, release: release, original: original)
         try Task.checkCancellation()
         guard install else {
             await progress("Testing replacement on a copy")
             let copy = scratch.appendingPathComponent("trial.app")
-            try fm.copyItem(at: app.url, to: copy)
-            let before = Inventory.inspect(candidate)?.build
+            try run("/usr/bin/ditto", [app.url.path, copy.path], "Couldn’t create a test copy.", writingTo: scratch)
+            try verified.confirm(at: candidate)
             try swap(copy, candidate)
-            guard Inventory.inspect(copy)?.build == before, Inventory.inspect(candidate)?.build == app.build else {
+            try verified.confirm(at: copy)
+            guard Inventory.inspect(candidate)?.build == app.build else {
                 throw Issue("The test exchange failed.")
             }
             return
@@ -67,19 +78,36 @@ public enum Installer {
                                  appropriateFor: nil, create: true).appendingPathComponent("Hoot-Up/Backups")
         try commit(candidate, to: app.url, backups: backups, recheck: {
             let current = try validateSigner(at: app.url)
-            let currentNode = try fm.attributesOfItem(atPath: app.url.path)[.systemFileNumber] as? NSNumber
-            guard originalNode != nil, originalNode == currentNode, original.hash == current.hash else {
+            guard try FileID(app.url) == originalNode, original.hash == current.hash else {
                 throw Issue("The app changed. Check again.")
             }
             try preflight(app, installing: true)
-        }, trash: { try fm.trashItem(at: $0, resultingItemURL: nil) })
+        }, confirm: verified.confirm, trash: { try fm.trashItem(at: $0, resultingItemURL: nil) })
         NSWorkspace.shared.noteFileSystemChanged(app.url.path)
+    }
+
+    // Both rename operations preserve file IDs. Use lstat to reject a substituted link.
+    private struct FileID: Equatable {
+        let device: dev_t
+        let inode: ino_t
+
+        init(_ url: URL) throws {
+            var entry = stat()
+            guard lstat(url.path, &entry) == 0, (entry.st_mode & mode_t(S_IFMT)) == mode_t(S_IFDIR) else {
+                throw Issue("Couldn’t confirm the app’s location.")
+            }
+            device = entry.st_dev
+            inode = entry.st_ino
+        }
     }
 
     /// Swap directly into a persistent recovery location. A failure before the swap
     /// leaves the original intact. A failure after it must never discard the old copy.
     static func commit(_ candidate: URL, to installed: URL, backups: URL,
-                       recheck: () throws -> Void, trash: (URL) throws -> Void) throws {
+                       recheck: () throws -> Void, confirm: (URL) throws -> Void,
+                       trash: (URL) throws -> Void) throws {
+        let prior = try FileID(installed)
+        let replacement = try FileID(candidate)
         let folder = backups.appendingPathComponent(UUID().uuidString, isDirectory: true)
         let backup = folder.appendingPathComponent(installed.lastPathComponent)
         try fm.createDirectory(at: backups, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
@@ -89,12 +117,25 @@ public enum Installer {
             guard renamex_np(candidate.path, backup.path, UInt32(RENAME_EXCL)) == 0 else {
                 throw Issue("Couldn’t prepare a safe backup. Use the app’s own updater.")
             }
+            try confirm(backup)
             try recheck()
+            guard try FileID(backup) == replacement, try FileID(installed) == prior else {
+                throw Issue("The app changed before installation. Check again.")
+            }
             try Task.checkCancellation()
             try swap(installed, backup)
         } catch {
             try? fm.removeItem(at: folder)
             throw error
+        }
+        // Never undo a concurrent update or discard the recovery copy on uncertainty.
+        do {
+            try confirm(installed)
+            guard try FileID(installed) == replacement, try FileID(backup) == prior else {
+                throw Issue("The app changed during installation.")
+            }
+        } catch {
+            throw RecoveryRequired(folder: folder.lastPathComponent)
         }
         do { try trash(backup) }
         catch { return } // The old app is already in Backups.
@@ -149,16 +190,79 @@ public enum Installer {
         guard valid else { throw Issue("The download failed verification. Check for a newer release.") }
     }
 
-    private static func run(_ path: String, _ arguments: [String], _ failure: String) throws {
+    private static let reserve: Int64 = 512_000_000
+
+    static func downloadBudget(available: Int64, declaredSize: Int64?) throws -> Int64 {
+        try checkSpace(available: available, required: declaredSize ?? 1)
+        return min(available - reserve, HTTPS.maxArchiveSize)
+    }
+
+    // Sample actual disk usage during unpacking, including files outside the app.
+    // This is a conservative volume guard, not an exact quota for the archive.
+    static func checkSpace(available: Int64, required: Int64 = 0, initial: Int64? = nil) throws {
+        guard available >= reserve, required >= 0, required <= available - reserve else {
+            throw Issue("Free up space on this Mac before trying again.")
+        }
+        if let initial, initial - available > 8_000_000_000 {
+            throw Issue("Unpacking used too much disk space. Use the app’s own updater.")
+        }
+    }
+
+    private static func availableBytes(_ directory: URL) throws -> Int64 {
+        let info = try fm.attributesOfFileSystem(forPath: directory.path)
+        guard let free = info[.systemFreeSize] as? NSNumber else { throw Issue("Couldn’t check free disk space.") }
+        return free.int64Value
+    }
+
+    private static func run(_ path: String, _ arguments: [String], _ failure: String,
+                            writingTo directory: URL? = nil, timeout: Int = 180, cancellable: Bool = true) throws {
+        if cancellable { try Task.checkCancellation() }
+        let initial = try directory.map(availableBytes)
+        if let initial { try checkSpace(available: initial) }
         let process = Process()
         process.executableURL = URL(fileURLWithPath: path)
         process.arguments = arguments
         process.standardInput = FileHandle.nullDevice
         process.standardOutput = FileHandle.nullDevice
         process.standardError = FileHandle.nullDevice
+        let finished = DispatchSemaphore(value: 0)
+        process.terminationHandler = { _ in finished.signal() }
+        let deadline = DispatchTime.now() + .seconds(timeout)
         try process.run()
-        process.waitUntilExit()
+        do {
+            while finished.wait(timeout: .now() + .milliseconds(200)) == .timedOut {
+                if cancellable { try Task.checkCancellation() }
+                if let directory { try checkSpace(available: availableBytes(directory), initial: initial) }
+                if DispatchTime.now() >= deadline { throw Issue(failure + " The operation timed out.") }
+            }
+        } catch {
+            // Only signal the child we launched. Wait for it before cleaning up its files.
+            if process.isRunning { process.terminate() }
+            if finished.wait(timeout: .now() + .seconds(3)) == .timedOut, process.isRunning {
+                let pid = process.processIdentifier
+                if pid > 0 { _ = Darwin.kill(pid, SIGKILL) }
+                _ = finished.wait(timeout: .now() + .seconds(3))
+            }
+            throw error
+        }
         guard process.terminationStatus == 0 else { throw Issue(failure) }
+        if let directory { try checkSpace(available: availableBytes(directory), initial: initial) }
+    }
+
+    private static func detach(_ folder: URL) throws {
+        try run("/usr/bin/hdiutil", ["detach", folder.path], "Couldn’t eject the disk image.",
+                timeout: 30, cancellable: false)
+    }
+
+    private static func cleanup(_ directory: URL) {
+        // Also cover an attach that mounted the image and then failed. Never walk
+        // into a still-mounted volume when removing the disposable directory.
+        let folder = directory.appendingPathComponent("contents")
+        if let mount = try? FileID(folder), let root = try? FileID(directory), mount.device != root.device {
+            do { try detach(folder) }
+            catch { return }
+        }
+        try? fm.removeItem(at: directory)
     }
 
     // macOS may alias /private/var and /var outside our temporary folder.
@@ -176,20 +280,18 @@ public enum Installer {
         let folder = directory.appendingPathComponent("contents")
         let staged = directory.appendingPathComponent(app.url.lastPathComponent)
         try fm.createDirectory(at: folder, withIntermediateDirectories: false)
-        var mounted = false
-        defer {
-            if mounted {
-                try? run("/usr/bin/hdiutil", ["detach", folder.path], "Couldn’t eject the disk image.")
-            }
-        }
+        try Task.checkCancellation()
         switch kind {
         case .zip:
-            try run("/usr/bin/ditto", ["-x", "-k", archive.path, folder.path], "Couldn’t unpack this ZIP file.")
+            try run("/usr/bin/ditto", ["-x", "-k", archive.path, folder.path], "Couldn’t unpack this ZIP file.",
+                    writingTo: directory)
         case .dmg:
+            // Let the attach complete before honoring cancellation so cleanup can eject it.
             try run("/usr/bin/hdiutil", ["attach", "-readonly", "-nobrowse", "-noautoopen",
-                                         "-mountpoint", folder.path, archive.path], "Couldn’t mount the disk image.")
-            mounted = true
+                                         "-mountpoint", folder.path, archive.path], "Couldn’t mount the disk image.",
+                    timeout: 90, cancellable: false)
         }
+        try Task.checkCancellation()
         let candidates = Inventory.contents(folder).filter { bundle in
             return bundle.pathExtension == "app" &&
                 (try? bundle.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) == false &&
@@ -198,10 +300,9 @@ public enum Installer {
         guard candidates.count == 1, let bundle = candidates.first else {
             throw Issue("No single matching app in the download. Use the app’s updater.")
         }
-        if mounted {
-            try fm.copyItem(at: bundle, to: staged)
-            try run("/usr/bin/hdiutil", ["detach", folder.path], "Couldn’t eject the disk image.")
-            mounted = false
+        if kind == .dmg {
+            try run("/usr/bin/ditto", [bundle.path, staged.path], "Couldn’t copy the update.", writingTo: directory)
+            try detach(folder)
         } else {
             try fm.moveItem(at: bundle, to: staged)
         }
@@ -209,16 +310,15 @@ public enum Installer {
     }
 
     static func verifyVersions(_ next: LocalApp, app: LocalApp, release: Release) throws {
-        guard let current = Version(app.version), let target = Version(next.version), target >= current else {
+        guard !release.usesBuildAsVersion, let current = Version(app.version), let target = Version(next.version),
+              target >= current, target == Version(release.version) else {
             throw Issue("Unexpected app version in the download.")
         }
         if let build = release.build {
-            let buildOnly = release.usesBuildAsVersion && release.manualOnly && release.version == build
-            guard next.build == build, let before = Version(app.build), let after = Version(next.build), after > before,
-                  buildOnly || target == Version(release.version) else {
+            guard next.build == build, let before = Version(app.build), let after = Version(next.build), after > before else {
                 throw Issue("Unexpected build in the download.")
             }
-        } else if target != Version(release.version) || target <= current {
+        } else if target <= current {
             throw Issue("The catalog version changed. Check again.")
         }
         if let min = next.minimumOS {
@@ -238,7 +338,26 @@ public enum Installer {
         return slices?.contains(NSNumber(value: architecture)) == true
     }
 
-    private static func verifyCandidate(_ url: URL, app: LocalApp, release: Release, original: Signer) throws {
+    private struct VerifiedUpdate {
+        let node: FileID
+        let app: LocalApp
+        let signer: Signer
+
+        func confirm(at url: URL) throws {
+            guard try FileID(url) == node, realFile(["Contents", "Info.plist"], in: url),
+                  let current = Inventory.inspect(url), current.bundleID == app.bundleID,
+                  current.version == app.version, current.build == app.build else {
+                throw Issue("The verified update changed. Check again.")
+            }
+            let currentSigner = try validateSigner(at: url, matching: signer.requirement)
+            guard currentSigner.hash == signer.hash, currentSigner.team == signer.team else {
+                throw Issue("The verified signature changed. Check again.")
+            }
+        }
+    }
+
+    private static func verifyCandidate(_ url: URL, app: LocalApp, release: Release, original: Signer) throws -> VerifiedUpdate {
+        let node = try FileID(url)
         guard let next = Inventory.inspect(url), next.bundleID == app.bundleID, !next.wrapped,
               next.source != .store, let executable = next.executable, !executable.isEmpty, !executable.contains("/") else {
             throw Issue("The update doesn’t match the installed app.")
@@ -249,11 +368,13 @@ public enum Installer {
               supportsHost(path) else {
             throw Issue("This build doesn’t match your Mac’s processor.")
         }
-        guard try validateSigner(at: url, matching: original.requirement).team == original.team else {
+        let signer = try validateSigner(at: url, matching: original.requirement)
+        guard signer.team == original.team else {
             throw Issue("The update is signed by a different team.")
         }
         try run("/usr/bin/codesign", ["--verify", "--deep", "--strict", url.path], "Code signature validation failed.")
         try run("/usr/sbin/spctl", ["--assess", "--type", "execute", url.path], "macOS didn’t approve this update.")
+        return VerifiedUpdate(node: node, app: next, signer: signer)
     }
 
     private static func signedCode(_ url: URL) throws -> SecStaticCode {
