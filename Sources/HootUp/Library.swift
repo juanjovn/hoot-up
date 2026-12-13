@@ -113,8 +113,10 @@ enum Page: String, CaseIterable {
     }
 
     func dismissWelcome() {
+        // A system dismissal or Quit cannot opt the user into network checks.
+        // Terminate after the sheet has closed so it cannot block the quit.
         if allowed { scan() }
-        else if !quitting { welcome = true }
+        else if !quitting { NSApp.terminate(nil) }
     }
 
     func prepareToQuit() -> Task<Void, Never>? {

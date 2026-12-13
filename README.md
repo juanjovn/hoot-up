@@ -7,8 +7,8 @@
 <h1 align="center">Hoot-Up</h1>
 <p align="center">Check your Mac apps in one place. Update them when you’re done using them.</p>
 <p align="center">
-  <a href="https://github.com/juanjovn/hoot-up/releases/download/v1.1.0/Hoot-Up-1.1.0.dmg"><strong>Download the DMG preview</strong></a>
-  · <a href="https://github.com/juanjovn/hoot-up/releases/tag/v1.1.0">Release notes and checksum</a>
+  <a href="https://github.com/juanjovn/hoot-up/releases/download/v1.0/Hoot-Up-1.0.dmg"><strong>Download the DMG preview</strong></a>
+  · <a href="https://github.com/juanjovn/hoot-up/releases/tag/v1.0">Release notes and checksum</a>
   · <a href="CONTRIBUTING.md">Build from source</a>
 </p>
 
@@ -16,7 +16,7 @@
 
 Hoot-Up uses native Liquid Glass controls on macOS 26 and later. Sequoia uses standard Mac controls.
 
-> **Preview 1.1.0** uses an ad hoc signature and hasn’t been notarized by Apple. Gatekeeper may block the downloaded build. If that happens, [build locally with Xcode](CONTRIBUTING.md#build-a-local-copy) or wait for a notarized release. Keep your Mac’s security settings enabled.
+> **Preview 1.0** uses an ad hoc signature and hasn’t been notarized by Apple. Gatekeeper may block the downloaded build. If that happens, [build locally with Xcode](CONTRIBUTING.md#build-a-local-copy) or wait for a notarized release. Keep your Mac’s security settings enabled.
 
 ## Getting started
 

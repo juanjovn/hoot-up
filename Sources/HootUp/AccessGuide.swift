@@ -33,7 +33,7 @@ struct Welcome: View {
                     Button("Show Applications") {
                         NSWorkspace.shared.open(URL(fileURLWithPath: "/Applications", isDirectory: true))
                     }
-                    Button("Quit Hoot-Up") { NSApp.terminate(nil) }.prominentGlass()
+                    Button("Quit Hoot-Up") { dismiss() }.prominentGlass()
                 }.controlSize(.large).buttonBorderShape(.capsule)
             } else {
                 Text("Welcome to Hoot-Up")
@@ -61,12 +61,11 @@ struct Welcome: View {
                     Button("Check for Updates") { onContinue(); dismiss() }
                         .prominentGlass().keyboardShortcut(.defaultAction)
                 }.controlSize(.large).buttonBorderShape(.capsule)
-                Button("Quit Hoot-Up") { NSApp.terminate(nil) }.buttonStyle(.link).padding(.top, 12)
+                Button("Quit Hoot-Up") { dismiss() }.buttonStyle(.link).padding(.top, 12)
             }
         }
         .padding(24).frame(width: 442)
         .background(LinearGradient(colors: [.indigo.opacity(0.20), .clear], startPoint: .top, endPoint: .center))
-        .interactiveDismissDisabled()
     }
 
     private func intro(_ symbol: String, _ title: String, _ text: String) -> some View {
