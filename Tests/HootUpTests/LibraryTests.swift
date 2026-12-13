@@ -129,3 +129,43 @@ private func sample(_ name: String = "Sample", from: String = "1.0", to: String 
     #expect(BatchResult(updated: 0, failed: 0, omitted: 0, stopped: false, backupIssue: false).notice == nil)
     #expect(BatchResult(updated: 1, failed: 0, omitted: 0, stopped: false, backupIssue: true).notice?.warning == true)
 }
+
+@Test @MainActor func selfUpdatesAreCountedButNeverIncludedInOrdinaryBatches() {
+    preferences { prefs in
+        let model = Library(prefs: prefs)
+        model.allowChecks()
+        let other = sample()
+        let file = PackageFile(url: HootRelease.releases, proof: .sha256("fixture"), kind: .dmg, size: 8)
+        let offer = HootRelease(version: "1.0", build: 8, minimumOS: "15.0", package: file, signedFeed: Data())
+        model.hootRelease = offer
+        #expect(model.updateCount == 1 && model.title == "1 update")
+        #expect(model.ready.isEmpty && model.updates.isEmpty && model.elsewhere.isEmpty)
+        model.apply([other])
+        #expect(model.updateCount == 2 && model.ready == [other] && model.updates == [other])
+        model.query = "other"
+        model.page = .history
+        model.showHootUpUpdate()
+        #expect(model.page == .updates && model.query.isEmpty && model.updateNavigation == 1)
+        model.updatingHootUp = .verifying
+        #expect(!model.canCheck && model.busy && model.subtitle == "Verifying update")
+        model.updatingHootUp = nil
+        model.selfUpdateFailed("Release changed")
+        #expect(model.hootRelease == nil && model.updateCount == 1 && model.incomplete)
+        #expect(model.hootError == "Release changed")
+        #expect(model.ready == [other])
+    }
+}
+
+@Test @MainActor func pendingSelfCheckDoesNotClaimThatEveryAppIsCurrent() {
+    preferences { prefs in
+        let model = Library(prefs: prefs)
+        model.allowChecks()
+        model.checkingHootUp = true
+        #expect(model.title == "Checking Hoot-Up…")
+        model.checkingHootUp = false
+        model.selfUpdateFailed("Unavailable")
+        #expect(model.title == "Check incomplete")
+        model.checkHootUp(manual: true)
+        #expect(!model.checkingHootUp && model.hootError == "Unavailable")
+    }
+}

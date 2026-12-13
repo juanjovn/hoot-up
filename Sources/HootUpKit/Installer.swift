@@ -108,14 +108,14 @@ public enum Installer {
         }
     }
 
-    private static func temporaryFolder() throws -> URL {
+    static func temporaryFolder() throws -> URL {
         let url = fm.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent("Hoot-Up-" + UUID().uuidString)
         try fm.createDirectory(at: url, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
         return url
     }
 
     // Both rename operations preserve file IDs. Use lstat to reject a substituted link.
-    private struct FileID: Equatable {
+    struct FileID: Equatable {
         let device: dev_t
         let inode: ino_t
 
@@ -236,13 +236,13 @@ public enum Installer {
         }
     }
 
-    private static func availableBytes(_ directory: URL) throws -> Int64 {
+    static func availableBytes(_ directory: URL) throws -> Int64 {
         let info = try fm.attributesOfFileSystem(forPath: directory.path)
         guard let free = info[.systemFreeSize] as? NSNumber else { throw Issue("Couldn’t check free disk space.") }
         return free.int64Value
     }
 
-    private static func run(_ path: String, _ arguments: [String], _ failure: String,
+    static func run(_ path: String, _ arguments: [String], _ failure: String,
                             writingTo directory: URL? = nil, timeout: Int = 180, cancellable: Bool = true) throws {
         if cancellable { try Task.checkCancellation() }
         let initial = try directory.map(availableBytes)
@@ -282,7 +282,7 @@ public enum Installer {
                 timeout: 30, cancellable: false)
     }
 
-    private static func cleanup(_ directory: URL) {
+    static func cleanup(_ directory: URL) {
         // Also cover an attach that mounted the image and then failed. Never walk
         // into a still-mounted volume when removing the disposable directory.
         let folder = directory.appendingPathComponent("contents")
@@ -304,7 +304,7 @@ public enum Installer {
         return true
     }
 
-    private static func stage(_ kind: PackageFile.Kind, archive: URL, directory: URL, app: LocalApp) throws -> URL {
+    static func stage(_ kind: PackageFile.Kind, archive: URL, directory: URL, app: LocalApp) throws -> URL {
         let folder = directory.appendingPathComponent("contents")
         let staged = directory.appendingPathComponent(app.url.lastPathComponent)
         try fm.createDirectory(at: folder, withIntermediateDirectories: false)
@@ -411,7 +411,7 @@ public enum Installer {
         return VerifiedUpdate(node: node, app: next, signer: signer)
     }
 
-    private static func signedCode(_ url: URL) throws -> SecStaticCode {
+    static func signedCode(_ url: URL) throws -> SecStaticCode {
         var code: SecStaticCode?
         guard SecStaticCodeCreateWithPath(url as CFURL, [], &code) == errSecSuccess, let code else {
             throw Issue("Couldn’t read this app’s signature.")
@@ -419,13 +419,13 @@ public enum Installer {
         return code
     }
 
-    private struct Signer {
+    struct Signer {
         let team: String
         let hash: Data
         let requirement: SecRequirement
     }
 
-    private static func validateSigner(at url: URL, matching original: SecRequirement? = nil) throws -> Signer {
+    static func validateSigner(at url: URL, matching original: SecRequirement? = nil) throws -> Signer {
         let code = try signedCode(url)
         let developerID = "anchor apple generic and certificate leaf[field.1.2.840.113635.100.6.1.13] exists"
         var req: SecRequirement?

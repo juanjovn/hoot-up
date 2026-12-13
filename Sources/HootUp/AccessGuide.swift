@@ -43,7 +43,7 @@ struct Welcome: View {
 
                 VStack(alignment: .leading, spacing: 16) {
                     intro("magnifyingglass", "How checks work",
-                          "Every six hours while running, Hoot-Up checks publishers and Homebrew and sends App Store IDs to Apple. It checks Google for Chrome and Xcode Releases for Xcode when installed.")
+                          "Every six hours, Hoot-Up checks publishers and Homebrew, and sends App Store IDs to Apple. It checks Google for Chrome, Xcode Releases for Xcode and GitHub for Hoot-Up.")
                     intro("lock.shield.fill", "Installing updates is optional",
                           "App Management allows updates and deletions. Hoot-Up uses it for verified replacements. You can set it up later in Settings.")
                     intro("hand.raised.fill", "You choose what changes",

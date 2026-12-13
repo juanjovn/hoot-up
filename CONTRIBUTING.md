@@ -30,6 +30,19 @@ This creates a universal DMG and its SHA-256 file in `dist/`. The filename inclu
 
 After Apple accepts the submission, staple and validate the DMG, regenerate its checksum, and mount the final image on a clean Mac. Check the Applications shortcut, app signature and Gatekeeper assessment. Test first launch, declining permission setup, read-only checks, review cancellation, and a disposable update. Run through an upgrade from the previous release before publishing.
 
+## Publish a signed Hoot-Up update
+
+Local builds have self-updates disabled. Only a maintainer with the Hoot-Up release key in the login Keychain can authorize an official feed. The updater uses CryptoKit and a bundled, unprivileged helper. The [Sparkle signing tool](https://sparkle-project.org/documentation/) runs on the release Mac only.
+
+1. Start with a clean, reviewed revision. Increment `CFBundleVersion` in `Assets/Info.plist` for every build, including previews with the same marketing version. Never reuse an existing tag or replace its assets.
+2. Run `swift test` and `HOOTUP_OFFICIAL=1 Scripts/dmg.sh`. For a production release, complete Developer ID signing and notarization as described above. Finish stapling and recomputing the checksum before signing the update.
+3. Use the official [Sparkle 2.10.1 tools](https://github.com/sparkle-project/Sparkle/releases/download/2.10.1/Sparkle-2.10.1.tar.xz). Verify the archive SHA-256 against `1a856d2a9edb8e628de88121d7be04cf0e2167f8641650b78fca00b14244cf27` before extracting it. Set `SPARKLE_TOOLS` to its `bin` directory. The script also checks the signing executable’s hash.
+4. Run `Scripts/sign-update.sh --sign` locally. It checks the final DMG, uses the dedicated Keychain account, and writes `dist/appcast.xml` only after the shipping verifier accepts both signatures. Run `Scripts/sign-update.sh --verify` to repeat verification without private key access.
+5. Tag the tested revision as `v<VERSION>-build.<BUILD>`. Publish `Hoot-Up-<VERSION>-build.<BUILD>.dmg` and its matching `.sha256` on that release. Verify the anonymous downloads before copying `dist/appcast.xml` to `Updates/appcast.xml` and updating the README links on `main`. Preserve the exact bytes, including line endings.
+6. Run `Scripts/sign-update.sh --online` after publishing. It checks the public feed against your checkout, downloads the DMG over the same network path as Hoot-Up, verifies both signatures, and prints the SHA-256. It never launches the downloaded app.
+
+Keep the private key out of Git, build logs, and CI. Never sign an unreviewed checkout or a contributor-supplied binary. A fork needs its own app identity, release URLs and keys. If the release key is lost, expect to distribute a new trusted copy manually.
+
 ## Test a change
 
 - Use local fixtures with example domains and temporary directories. The unit tests do not contact publishers or change installed software.
@@ -39,6 +52,7 @@ After Apple accepts the submission, staple and validate the DMG, regenerate its 
 - For catalog entries, provide the exact bundle ID, the official cask and tests for mismatched identity or artifacts. Keep the vendor’s update requirements intact. Unsupported downloads should get a clear handoff.
 - When testing the installer, use a disposable copy. Verify that only the matching image offers Eject on the first launch from Applications. Check Keep Mounted, a second launch and a launch directly from the image.
 - For UI changes, check the narrow window, keyboard navigation, Reduce Motion, and light and dark appearances. Use fictional data in screenshots.
+- For Hoot-Up updates, use a throwaway bundle ID, isolated Applications and support folders, and a disposable key. Test a successful relaunch, an intentional immediate Quit, a modified DMG, cancellation, and exits both before and after the first window appears.
 
 ## Pull requests
 

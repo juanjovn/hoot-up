@@ -45,14 +45,16 @@ struct MainView: View {
             }
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
-                    switch model.page {
-                    case .updates: updates
-                    case .library: library
-                    case .history: history
+                    if !model.confirmingRestart {
+                        switch model.page {
+                        case .updates: updates
+                        case .library: library
+                        case .history: history
+                        }
                     }
                 }.padding(.horizontal, 25).padding(.bottom, 16)
             }
-            .id(model.page.rawValue + (filter?.rawValue ?? "") + model.query)
+            .id(model.page.rawValue + (filter?.rawValue ?? "") + model.query + "-\(model.updateNavigation)")
             .scrollBounceBehavior(.basedOnSize)
             Divider()
             HStack(spacing: 8) {
@@ -72,7 +74,7 @@ struct MainView: View {
                 Spacer()
                 Toggle("Auto-update", isOn: Binding(get: { model.automatic }, set: { model.setAuto($0) }))
                     .toggleStyle(.switch).controlSize(.small).font(.callout.weight(.medium))
-                    .disabled(AppLocation.isTransient || model.restoring)
+                    .disabled(AppLocation.isTransient || model.restoring || model.updatingHootUp != nil)
                     .help("Automatically update eligible apps after they close")
             }.padding(.horizontal, 25).frame(height: 44).background(.bar)
         }
@@ -99,6 +101,12 @@ struct MainView: View {
         } message: { saved in
             Text("Replace \(saved.installedLabel) with \(saved.label) at \((saved.path as NSString).abbreviatingWithTildeInPath)? Hoot-Up will move the newer copy to Trash and skip that release. Older versions can lack security fixes or be unable to read newer data. Your app data won’t be restored.")
         }
+        .alert("Relaunch Hoot-Up?", isPresented: $model.confirmHootUp) {
+            Button("Install & Relaunch") { model.confirmHootUp = false; model.installHootUp() }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Relaunching clears this session’s On Quit queue. Other apps will stay open.")
+        }
         .alert("Turn on automatic updates?", isPresented: $model.confirmAuto) {
             Button("Turn On") { model.confirmAuto = false; model.automatic = true; model.runScheduled() }
             Button("Cancel", role: .cancel) {}
@@ -113,20 +121,23 @@ struct MainView: View {
     @ViewBuilder private var updates: some View {
         let failures = model.failed.filter(model.matches)
         let changed = model.needsCheck.filter(model.matches)
+        let showSelf = (model.hootRelease != nil || model.hootError != nil || model.checkingHootUp || model.hootInterrupted || model.updatingHootUp != nil) &&
+            (model.query.isEmpty || "Hoot-Up".localizedCaseInsensitiveContains(model.query))
+        if showSelf { HootUpdateView(model: model) }
         let any = model.updates.contains(where: model.matches)
         if any {
             rows("Ready to update", model.ready.filter(model.matches))
             rows("In use", model.inUse.filter(model.matches))
             let elsewhere = model.elsewhere.filter(model.matches)
             rows("Finish elsewhere", elsewhere, explanation: "Update these apps at the source. Hoot-Up checks the installed version when you return.")
-        } else if model.query.isEmpty && changed.isEmpty && failures.isEmpty && model.recovery.isEmpty {
+        } else if !showSelf && model.query.isEmpty && changed.isEmpty && failures.isEmpty && model.recovery.isEmpty {
             if model.scanning {
                 empty("Looking for updates", icon: "magnifyingglass", detail: "Checking each app’s update source.")
             } else {
                 empty("Nothing waiting", icon: "checkmark.circle",
                       detail: "Open All Apps to see what was checked, skipped, or managed elsewhere.")
             }
-        } else if failures.isEmpty && changed.isEmpty && !model.query.isEmpty { noResults }
+        } else if !showSelf && failures.isEmpty && changed.isEmpty && !model.query.isEmpty { noResults }
         rows("Check again", changed)
         rows("Couldn’t check", failures)
     }

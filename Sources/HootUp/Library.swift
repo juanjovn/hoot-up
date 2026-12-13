@@ -63,6 +63,15 @@ struct BatchResult {
     var versions = [SavedVersion]()
     var restoreChoice: SavedVersion?
     var notice: Notice?
+    var hootRelease: HootRelease?
+    var hootError: String?
+    var checkingHootUp = false
+    var hootInterrupted = false
+    var updateNavigation = 0
+    var checkedHootUp = false
+    var updatingHootUp: SelfUpdateStep?
+    var confirmHootUp = false
+    private var hootCheck: Task<Void, Never>?
     var keepPrevious = true { didSet { prefs.set(keepPrevious, forKey: "keepPrevious") } }
     private(set) var recovery = [String: String]() { didSet { prefs.set(recovery, forKey: "recovery") } }
     private(set) var checking: String?
@@ -79,6 +88,8 @@ struct BatchResult {
     private var allowed = false
     private var lastXcodePreviews = false
     private var quitting = false
+    private var restartWait: Task<Void, Never>?
+    var confirmingRestart: Bool { restartWait != nil }
     private var worker: Task<Void, Never>?
     private var autoInProgress = false
     private var retryOnScan = Set<String>()
@@ -87,10 +98,12 @@ struct BatchResult {
     private var localRefresh: Task<Void, Never>?
     private var archiveRefresh: Task<Void, Never>?
     private var lastPrune: Date?
-    var busy: Bool { scanning || checking != nil || active != nil }
+    var busy: Bool { confirmingRestart || scanning || checking != nil || active != nil || updatingHootUp != nil }
     var canCheck: Bool {
-        allowed && !quitting && !welcome && !busy && review.isEmpty && !confirmAuto && !settings && restoreChoice == nil
+        allowed && !quitting && !welcome && !busy && review.isEmpty && !confirmAuto && !settings &&
+            restoreChoice == nil && !confirmHootUp
     }
+    var updateCount: Int { updates.count + (hootRelease == nil ? 0 : 1) }
     var updates: [Finding] {
         items.filter { $0.release != nil && !isSkipped($0) }
     }
@@ -100,25 +113,32 @@ struct BatchResult {
     var checked: Int { items.filter(\.checked).count }
     var failed: [Finding] { items.filter { if case .failed = $0.status { true } else { false } } }
     var needsCheck: [Finding] { items.filter(\.needsCheck) }
-    var incomplete: Bool { !failed.isEmpty || !needsCheck.isEmpty || !recovery.isEmpty }
+    var incomplete: Bool { !failed.isEmpty || !needsCheck.isEmpty || !recovery.isEmpty || hootError != nil }
     var title: String {
+        if confirmingRestart { return "Finishing update…" }
         if !allowed { return "Welcome to Hoot-Up" }
+        if updatingHootUp != nil { return "Updating Hoot-Up…" }
         if scanning { return "Checking apps…" }
         if checking != nil { return "Checking again…" }
         if restoring { return "Restoring app…" }
         if active != nil { return "Updating apps…" }
         if !recovery.isEmpty { return "Review needed" }
-        if items.isEmpty { return "No apps found" }
-        if updates.isEmpty { return incomplete ? "Check incomplete" : "No new updates" }
-        return updates.count == 1 ? "1 update" : "\(updates.count) updates"
+        if checkingHootUp && updateCount == 0 { return "Checking Hoot-Up…" }
+        if items.isEmpty && updateCount == 0 && !incomplete { return "No apps found" }
+        if updateCount == 0 { return incomplete ? "Check incomplete" : "No new updates" }
+        return updateCount == 1 ? "1 update" : "\(updateCount) updates"
     }
     var subtitle: String {
+        if confirmingRestart { return "Checking the new copy of Hoot-Up" }
+        if let updatingHootUp { return updatingHootUp.label }
         if scanning { return total == 0 ? "Looking for apps on this Mac" : "\(scanned) of \(total) apps scanned" }
         if let checking { return items.first(where: { $0.id == checking })?.app.name ?? "Looking for changes" }
         if let active, let app = items.first(where: { $0.id == active }) { return "\(step) · \(app.app.name)" }
         if !recovery.isEmpty { return "Check recovery copies in History" }
-        if updates.isEmpty { return "\(checked) checked · \(items.count - checked) unchecked" }
-        return [ready.isEmpty ? nil : "\(ready.count) ready", inUse.isEmpty ? nil : "\(inUse.count) in use",
+        if checkingHootUp && updateCount == 0 { return "Looking for a signed release" }
+        if updateCount == 0 { return "\(checked) checked · \(items.count - checked) unchecked" }
+        if updates.isEmpty { return "A new Hoot-Up is ready" }
+        return [hootRelease == nil ? nil : "Hoot-Up", ready.isEmpty ? nil : "\(ready.count) ready", inUse.isEmpty ? nil : "\(inUse.count) in use",
                 elsewhere.isEmpty ? nil : "\(elsewhere.count) to finish elsewhere"].compactMap { $0 }.joined(separator: "  ·  ")
     }
 
@@ -142,10 +162,27 @@ struct BatchResult {
     func start() {
         guard !started else { return }
         started = true
-        Task {
-            await InstallerPrompt.offerIfNeeded()
+        guard HootRelease.restarting else {
+            Task {
+                await InstallerPrompt.offerIfNeeded()
+                guard !quitting else { return }
+                finishStarting()
+            }
+            return
+        }
+        restartWait = Task {
+            let restart = await HootRelease.acknowledgeRestart()
+            restartWait = nil
             guard !quitting else { return }
             finishStarting()
+            if restart == .updated {
+                notice = Notice(message: "Hoot-Up updated to \(HootRelease.installedLabel).")
+            } else if restart == .interrupted {
+                hootInterrupted = true
+                notice = Notice(message: "Hoot-Up couldn’t finish updating. Your previous version is open.", warning: true)
+            } else if restart == .unconfirmed {
+                notice = Notice(message: "Hoot-Up \(HootRelease.installedLabel) opened, but the restart couldn’t be confirmed.", warning: true)
+            }
         }
     }
 
@@ -193,10 +230,12 @@ struct BatchResult {
 
     func prepareToQuit() -> Task<Void, Never>? {
         quitting = true
+        hootCheck?.cancel()
         localRefresh?.cancel()
         archiveRefresh?.cancel()
         worker?.cancel()
-        return worker
+        // A deliberate Quit must not be mistaken for a startup crash.
+        return restartWait ?? worker
     }
 
     func refreshOpen() {
@@ -363,6 +402,7 @@ struct BatchResult {
 
     func scan() {
         guard canCheck else { return }
+        checkHootUp()
         lastXcodePreviews = prefs.bool(forKey: "includeXcodePreviews")
         scanning = true
         notice = nil
@@ -384,6 +424,73 @@ struct BatchResult {
     }
 
     private func report(_ count: Int, _ total: Int) { self.scanned = count; self.total = total }
+
+    /// Scheduled scans only look for a release. Self-installation always
+    /// requires a separate user action, even when Auto-update is on.
+    func checkHootUp(manual: Bool = false) {
+        guard HootRelease.enabled, allowed, !quitting, !welcome, !checkingHootUp,
+              updatingHootUp == nil, !confirmHootUp else { return }
+        checkingHootUp = true
+        hootError = nil
+        if manual { hootInterrupted = false }
+        if manual && !settings { notice = nil }
+        hootCheck = Task {
+            defer { checkingHootUp = false; hootCheck = nil }
+            do {
+                let result = try await HootRelease.check()
+                guard !quitting else { return }
+                checkedHootUp = true
+                hootRelease = result
+                if manual && !settings && result == nil {
+                    notice = Notice(message: "Hoot-Up \(HootRelease.installedLabel) is up to date.")
+                }
+            } catch {
+                guard !quitting else { return }
+                hootRelease = nil
+                hootError = Self.message(error, fallback: "Couldn’t verify Hoot-Up’s latest release.")
+            }
+        }
+    }
+
+    func showHootUpUpdate() {
+        page = .updates
+        query = ""
+        updateNavigation += 1
+    }
+
+    func selfUpdateFailed(_ message: String) {
+        hootRelease = nil
+        hootError = message
+    }
+
+    func installHootUp() {
+        guard canCheck, !checkingHootUp, let release = hootRelease, HootRelease.installed else { return }
+        notice = nil
+        hootError = nil
+        updatingHootUp = .preparing
+        worker = Task {
+            do {
+                try await release.prepare { [weak self] step in await self?.reportSelfUpdate(step) }
+                // The child has authenticated the entire replacement. Only now
+                // can we leave the current process and let it perform the swap.
+                updatingHootUp = .relaunching
+                worker = nil
+                if !quitting { NSApp.terminate(nil) }
+            } catch {
+                updatingHootUp = nil
+                worker = nil
+                if Task.isCancelled { return }
+                selfUpdateFailed(Self.message(error, fallback: "Hoot-Up couldn’t prepare its update. Try again or download the DMG."))
+            }
+        }
+    }
+
+    private func reportSelfUpdate(_ step: SelfUpdateStep) { updatingHootUp = step }
+
+    func cancelSelfUpdate() {
+        guard let updatingHootUp, updatingHootUp != .ready, updatingHootUp != .relaunching else { return }
+        worker?.cancel()
+    }
 
     func request(_ targets: [Finding], alwaysReview: Bool = false) {
         guard canCheck, !targets.isEmpty, targets.allSatisfy({ items.contains($0) && $0.canInstall && !isSkipped($0) }) else { return }

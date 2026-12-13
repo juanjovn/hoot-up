@@ -17,6 +17,7 @@ struct Preferences: View {
                 Button("Done") { dismiss() }.keyboardShortcut(.defaultAction)
             }.padding(.horizontal, 22).padding(.top, 20)
             Form {
+                HootUpdateSettings(model: model)
                 Section {
                     Picker("Check for updates", selection: $model.hours) {
                         Text("Hourly").tag(1)
@@ -56,7 +57,7 @@ struct Preferences: View {
                     Toggle("Keep the last version for 7 days", isOn: $model.keepPrevious)
                         .disabled(model.active != nil)
                     Text(model.keepPrevious
-                         ? "Hoot-Up saves one compressed copy per app it updates. Restore it from History. If saving fails, the old copy goes to Trash."
+                         ? "Hoot-Up saves one compressed copy of each other app it updates. Restore it from History. If saving fails, the old copy goes to Trash."
                          : "Future updates move the previous app to Trash. Existing archives will expire on schedule.")
                         .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     if !model.versions.isEmpty {
@@ -80,7 +81,7 @@ struct Preferences: View {
                     Button("Open App Store") { NSWorkspace.shared.open(URL(string: "macappstore://showUpdatesPage")!) }
                 }
                 Section("Privacy") {
-                    Text("Checks contact publishers, Apple for App Store IDs and Homebrew for catalog entries. Hoot-Up checks Google’s Mac rollout for Chrome and Xcode Releases for Xcode when installed. History and saved versions stay on this Mac.")
+                    Text("Checks contact publishers, Apple for App Store IDs and Homebrew for catalog entries. Hoot-Up checks Google’s Mac rollout for Chrome and Xcode Releases for Xcode when installed. Official builds fetch Hoot-Up’s signed release list from GitHub. History and saved versions stay on this Mac.")
                         .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
             }.formStyle(.grouped)

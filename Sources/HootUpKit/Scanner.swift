@@ -6,6 +6,8 @@ final class HTTPS: NSObject, URLSessionDownloadDelegate {
         case apple = "itunes.apple.com"
         case homebrew = "formulae.brew.sh"
         case chrome = "versionhistory.googleapis.com"
+        case hootFeed = "raw.githubusercontent.com"
+        case hootArchive = "github.com"
     }
 
     static let maxArchiveSize: Int64 = 2_000_000_000
@@ -36,6 +38,11 @@ final class HTTPS: NSObject, URLSessionDownloadDelegate {
     static func permits(_ url: URL?, lookup: Lookup?) -> Bool {
         guard let destination = URL.web(url?.absoluteString) else { return false }
         guard let lookup else { return true }
+        if lookup == .hootArchive {
+            let hosts = ["github.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com"]
+            return hosts.contains(destination.host?.lowercased() ?? "") && destination.absoluteString.utf8.count <= 8192
+        }
+        if lookup == .hootFeed { return destination == HootRelease.feedURL }
         return destination.host?.lowercased() == lookup.rawValue && destination.absoluteString.utf8.count <= 2048
     }
 
@@ -47,27 +54,29 @@ final class HTTPS: NSObject, URLSessionDownloadDelegate {
 
     static func metadata(_ url: URL, lookup: Lookup? = nil) async throws -> Data {
         guard permits(url, lookup: lookup) else { throw Issue("Unsupported update URL") }
-        let delegate = HTTPS(limit: Int64(maxMetadataSize), lookup: lookup)
+        let limit = lookup == .hootFeed ? HootRelease.feedLimit : maxMetadataSize
+        let delegate = HTTPS(limit: Int64(limit), lookup: lookup)
         let (bytes, response) = try await metadataSession.bytes(from: url, delegate: delegate)
         defer { bytes.task.cancel() }
         guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw Issue("Update service unavailable") }
-        guard response.expectedContentLength <= maxMetadataSize else { throw Issue("Response too large") }
+        guard response.expectedContentLength <= limit else { throw Issue("Response too large") }
         var result = Data()
         for try await byte in bytes {
-            guard result.count < maxMetadataSize else { throw Issue("Response too large") }
+            guard result.count < limit else { throw Issue("Response too large") }
             result.append(byte)
         }
         return result
     }
 
-    static func download(_ file: PackageFile, budget: Int64 = maxArchiveSize) async throws -> (URL, URLResponse) {
-        guard URL.web(file.url.absoluteString) != nil else { throw Issue("Unsupported download URL") }
+    static func download(_ file: PackageFile, budget: Int64 = maxArchiveSize,
+                         lookup: Lookup? = nil) async throws -> (URL, URLResponse) {
+        guard permits(file.url, lookup: lookup) else { throw Issue("Unsupported download URL") }
         let limit = file.size ?? min(budget, maxArchiveSize)
         guard (1...maxArchiveSize).contains(limit) else { throw Issue("Unsupported download size") }
         guard limit <= budget else { throw Issue("Free up space before downloading.") }
         let request = URLRequest(url: file.url, timeoutInterval: 100)
         do {
-            return try await downloadSession.download(for: request, delegate: HTTPS(limit: limit))
+            return try await downloadSession.download(for: request, delegate: HTTPS(limit: limit, lookup: lookup))
         } catch let error as URLError where error.code == .cancelled && !Task.isCancelled {
             if file.size == nil && budget < maxArchiveSize { throw Issue("Free up space before downloading.") }
             throw Issue("Download exceeded the expected size.")

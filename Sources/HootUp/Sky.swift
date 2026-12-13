@@ -125,7 +125,7 @@ struct Summary: View {
                 Button { model.settings = true } label: {
                     Image(systemName: "gearshape")
                         .frame(width: 32, height: 32).controlGlass()
-                }.help("Settings (⌘,)").accessibilityLabel("Settings")
+                }.help("Settings (⌘,)").accessibilityLabel("Settings").disabled(model.updatingHootUp != nil)
             }
             .font(.system(size: 14, weight: .medium)).buttonStyle(.plain)
             .padding(.top, 9).padding(.trailing, 15)
@@ -139,7 +139,16 @@ struct Summary: View {
                     .font(.system(size: 13, weight: .medium)).minimumScaleFactor(0.82)
                     .foregroundStyle(.primary.opacity(0.76)).lineLimit(1)
                 Group {
-                    if model.scanning {
+                    if model.confirmingRestart {
+                        ProgressView().controlSize(.small).frame(height: 32)
+                    } else if let step = model.updatingHootUp {
+                        HStack(spacing: 12) {
+                            ProgressView().controlSize(.small)
+                            if step != .ready && step != .relaunching {
+                                Button("Cancel") { model.cancelSelfUpdate() }
+                            }
+                        }
+                    } else if model.scanning {
                         ProgressView(value: Double(model.scanned), total: Double(max(1, model.total)))
                             .frame(width: 182, height: 32)
                     } else if model.checking != nil {

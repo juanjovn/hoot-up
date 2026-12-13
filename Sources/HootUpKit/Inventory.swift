@@ -34,7 +34,7 @@ public enum Inventory {
             guard url.pathExtension.lowercased() == "app",
                   url.resolvingSymlinksInPath().path == url.path else { return nil }
             return inspect(url, cask: links[url.path])
-        }.filter { $0.bundleID != "com.juanjovn.HootUp" }
+        }.filter { $0.bundleID != HootRelease.identifier }
          .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }
 
