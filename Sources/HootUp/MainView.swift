@@ -91,7 +91,9 @@ struct MainView: View {
         .onChange(of: model.page) { _, _ in model.query = ""; filter = nil }
         .disabled(model.starting)
         .sheet(isPresented: $model.welcome, onDismiss: { model.dismissWelcome() }) {
-            Welcome(onContinue: { model.allowChecks(welcomeNotice: $0) })
+            Welcome { choice, notice in
+                model.allowChecks(welcomeNotice: notice, setUpInstalls: choice == .setUpInstalls)
+            }
         }
         .sheet(isPresented: $model.settings, onDismiss: {
             model.refreshXcodeChannel()

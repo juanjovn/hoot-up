@@ -54,11 +54,18 @@ final class HTTPS: NSObject, URLSessionDownloadDelegate {
 
     static func metadata(_ url: URL, lookup: Lookup? = nil) async throws -> Data {
         guard permits(url, lookup: lookup) else { throw Issue("Unsupported update URL") }
+        return try await MetadataRetry.fetch {
+            try await metadataAttempt(url, lookup: lookup)
+        }
+    }
+
+    private static func metadataAttempt(_ url: URL, lookup: Lookup?) async throws -> Data {
         let limit = lookup == .hootFeed ? HootRelease.feedLimit : maxMetadataSize
         let delegate = HTTPS(limit: Int64(limit), lookup: lookup)
         let (bytes, response) = try await metadataSession.bytes(from: url, delegate: delegate)
         defer { bytes.task.cancel() }
-        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw Issue("Update service unavailable") }
+        guard let http = response as? HTTPURLResponse else { throw Issue("Invalid update response") }
+        guard http.statusCode == 200 else { throw MetadataRetry.HTTPFailure(http) }
         guard response.expectedContentLength <= limit else { throw Issue("Response too large") }
         var result = Data()
         for try await byte in bytes {
@@ -280,7 +287,7 @@ public enum Scanner {
                         return [Finding(app: app, status: status)]
                     } catch {
                         let reason = (error as? Issue)?.errorDescription
-                            ?? (error is URLError ? "Couldn’t reach the update service" : "Couldn’t read this update source")
+                            ?? (error is CancellationError ? "Update check cancelled." : "Couldn’t read this update source")
                         return batch.map { Finding(app: $0, status: .failed(reason)) }
                     }
                 }

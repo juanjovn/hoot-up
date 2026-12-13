@@ -48,6 +48,8 @@ Keep the private key out of Git, build logs, and CI. Never sign an unreviewed ch
 ## Test a change
 
 - Use local fixtures with example domains and temporary directories. The unit tests do not contact publishers or change installed software.
+- For network changes, test dropped connections, server delays, cancellation, timeout and certificate rejection. Keep retries limited to metadata lookups and exclude raw URLs from errors.
+- For onboarding, test **Set Up App Management…**, **Check Only** and quitting the sheet. Opening the guide must never record a permission grant or switch on automatic updates.
 - For refresh changes, cover a staged rollout, a self-update during lookup and a changed download after **On Quit** approval. Check that refreshing one app leaves other offers and the global schedule alone.
 - For recovery changes, use two signed versions of a disposable app. Check a full update and restore, refusal after a changed installation, skip persistence, archive expiry and a failed cleanup. Keep real Applications folders and Trash out of the test.
 - `swift run HootUpCLI list` stays local. `swift run HootUpCLI check "App Name"` looks up a specific app. `swift run HootUpCLI verify "App Name"` downloads a supported update and tries the exchange on a disposable copy. Remove identifying information from output before sharing it.

@@ -98,7 +98,8 @@ private struct AppManagementCard: View {
 
     private var detail: String {
         guard AppLocation.canConfigure else { return "Open Hoot-Up from Applications to set this up." }
-        if result == nil { return "Updates and restores test access. You can check for updates without it." }
+        if result == nil { return "Turn this on for installs and restores. After your first attempt, the result appears here." }
+        if result?.allowed == false { return "Check Hoot-Up’s switch in System Settings, then try the update or restore again." }
         return "Access can vary by app. View the current switch in System Settings."
     }
 

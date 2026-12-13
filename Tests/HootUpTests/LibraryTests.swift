@@ -21,6 +21,20 @@ private func sample(_ name: String = "Sample", from: String = "1.0", to: String 
     test(prefs)
 }
 
+@Test @MainActor func choosingInstallSetupNeverClaimsAccessOrEnablesAutomaticUpdates() {
+    for setup in [false, true] {
+        preferences { prefs in
+            let model = Library(prefs: prefs)
+            #expect(!prefs.bool(forKey: "allowedChecks"))
+            model.allowChecks(setUpInstalls: setup)
+            #expect(prefs.bool(forKey: "allowedChecks"))
+            #expect(!model.automatic && !prefs.bool(forKey: "automatic"))
+            #expect(!model.scanning && !model.updatingApps)
+            #expect(model.lastReplacement == nil && ReplacementResult.load(prefs) == nil)
+        }
+    }
+}
+
 @Test @MainActor func changedOffersInvalidateApprovalsAndFailures() {
     preferences { prefs in
         let model = Library(prefs: prefs)

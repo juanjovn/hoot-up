@@ -53,6 +53,7 @@ struct BatchResult {
     var openApps = Set<String>()
     var welcome = false
     private var welcomeNotice: Notice?
+    private var showSetupAfterWelcome = false
     var settings = false
     var confirmAuto = false
     var review = [Finding]() {
@@ -248,9 +249,10 @@ struct BatchResult {
         }
     }
 
-    func allowChecks(welcomeNotice: Notice? = nil) {
+    func allowChecks(welcomeNotice: Notice? = nil, setUpInstalls: Bool = false) {
         guard !AppLocation.isTransient else { return }
         self.welcomeNotice = welcomeNotice
+        showSetupAfterWelcome = setUpInstalls
         prefs.set(true, forKey: "allowedChecks")
         allowed = true
     }
@@ -258,12 +260,18 @@ struct BatchResult {
     func dismissWelcome() {
         // A system dismissal or Quit cannot opt the user into network checks.
         // Terminate after the sheet has closed so it cannot block the quit.
+        guard !quitting else { return }
         if allowed {
             refreshVersions()
             scan()
             if let welcomeNotice { notice = welcomeNotice }
             welcomeNotice = nil
-        } else if !quitting { NSApp.terminate(nil) }
+            // Opening Settings while the sheet is closing can bring Hoot-Up back to the front.
+            if showSetupAfterWelcome {
+                showSetupAfterWelcome = false
+                AccessGuide.show()
+            }
+        } else { NSApp.terminate(nil) }
     }
 
     func prepareToQuit() -> Task<Void, Never>? {

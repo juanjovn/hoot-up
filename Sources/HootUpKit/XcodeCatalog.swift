@@ -179,7 +179,8 @@ public enum XcodeCatalog {
             let data = try await HTTPS.metadata(feed, lookup: .xcode)
             return try check(data, apps: apps, previews: previews)
         } catch {
-            return apps.map { Finding(app: $0, status: .failed("Couldn’t check Xcode Releases")) }
+            let reason = (error as? Issue)?.errorDescription ?? "Couldn’t check Xcode Releases"
+            return apps.map { Finding(app: $0, status: .failed(reason)) }
         }
     }
 }

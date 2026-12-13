@@ -45,7 +45,9 @@ Use steps 2 and 3 only if macOS can’t verify Hoot-Up and you trust the [offici
 
 ## Get started
 
-Choose **Eject** if prompted, then **Check for Updates**. Checking needs no special permissions. Use **Review Updates** to choose what to install.
+Choose **Eject** if prompted. On the welcome screen, choose **Set Up App Management…** to install updates with Hoot-Up. In System Settings, drag the owl into the list or click **+**, then turn on the switch next to Hoot-Up. Without this permission, macOS may block installs and restores.
+
+Just looking for updates? Choose **Check Only**. Both choices start a check. You can set up access later from **Hoot-Up → App Management…**. Use **Review Updates** to choose what to install. Auto-update is off by default.
 
 Hoot-Up checks at launch and every six hours while running. Change the schedule in **Settings → General** or press **⌘R**.
 
@@ -67,13 +69,15 @@ The app checks signatures on both the release information and the DMG before ope
 | **In use** | **On Quit** waits until you quit the app yourself. **Update & Reopen…** lets you ask Hoot-Up to quit, update and reopen it now. |
 | **Finish elsewhere** | Open the store or publisher, or copy a Homebrew command. Hoot-Up reads the installed version again when you return. |
 | **Check again** | Check a new or changed app, or find the next release after a required intermediate update. |
-| **Couldn’t check** | See what went wrong. Choose **Check Again** for one app or **⌘R** for all of them. |
+| **Couldn’t check** | Read the reason under the app’s name. Choose **Check Again** for one app or **⌘R** for all of them. App Management doesn’t affect network checks. |
 
 **Updating several apps?** Hoot-Up downloads and verifies up to three at once, with fewer jobs when space is tight. Each row shows its progress. It replaces apps one at a time so you only have to deal with one quit request at a time. You can follow the batch or stop it from the menu bar.
 
 **Want an open app back after the update?** Save your work, choose **Update & Reopen…**, then confirm **Quit, Update & Reopen**. In a batch, open apps start unchecked. Tick only the ones you want to restart. Hoot-Up verifies each update before asking that app to quit. If it stays open for 45 seconds, Hoot-Up leaves it alone. It never forces an app to quit. The app decides which windows and documents to restore.
 
 If you prefer to quit an app yourself, **On Quit** queues an eligible update for this session. Choose **••• → Check Again** on any app to refresh just its source. This leaves your scheduled checks in place. A changed app or download cancels its pending **On Quit** approval.
+
+If a connection drops or a service is temporarily unavailable, Hoot-Up retries that lookup up to twice within a shared 35-second limit. It respects server requests to wait and leaves longer delays for a later check. Certificate errors stop the check immediately. These retries never repeat downloads of apps or installations.
 
 **All Apps** includes apps with no compatible source. Click the footer to see coverage. **History** keeps your last 100 attempts and lets you [restore a previous version](#installation-and-recovery). Switch tabs with **⌘1**, **⌘2**, **⌘3** and search with **⌘F**.
 
@@ -91,7 +95,7 @@ Hoot-Up never runs that command, handles your Apple credentials, replaces a tool
 
 ### Choose how much to automate
 
-- **App Management** is optional. Choose **Set Up & Check** at first launch or **Hoot-Up → App Management** later. Drag the owl from the guide to the settings list, or click **+** and select Hoot-Up. If it’s already listed, use its switch. **Settings → Privacy** shows the last time a replacement from the Mac app was allowed or denied. This is a dated result. Choose **Manage…** to see the current switch in macOS. Terminal may have different permissions.
+- **App Management** lets Hoot-Up update or delete other apps. The Auto-update switch is separate. **Settings → Privacy** shows when macOS last allowed or denied a replacement from the Mac app. Choose **Manage…** to see the current switch in macOS. Terminal may have different permissions.
 - **Auto-update** starts off. Enable it in the main window or **Settings → Updates**. Hoot-Up updates eligible closed apps as soon as Settings closes and after future checks. Major upgrades and phased releases stay manual. Unattended offers expire after 24 hours. If checks run only at launch, press **⌘R** to refresh expired offers.
 - **Skip This Version** ignores a specific release. **Exclude from Automatic Updates** keeps an app manual. Unchecking a review row only changes that batch.
 - **Stop** cancels the batch, disables automatic updates and clears pending On Quit requests.

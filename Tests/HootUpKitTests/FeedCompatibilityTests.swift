@@ -26,6 +26,23 @@ private func fullRelease(_ version: String, rules: String = "") -> String {
         """
 }
 
+@Test func iTermStyleDottedBuildIsVisibleButNeverInstalledWithoutAMarketingVersion() throws {
+    let signature = Data(repeating: 0, count: 64).base64EncodedString()
+    let versions = ["3.6.11", "3.7.10"].map { version in
+        """
+        <item><title>Version \(version)</title>
+        <sparkle:minimumSystemVersion>13</sparkle:minimumSystemVersion>
+        <enclosure url="https://example.org/app.zip" sparkle:version="\(version)"
+                   sparkle:edSignature="\(signature)" length="16384" type="application/octet-stream"/>
+        </item>
+        """
+    }.joined()
+    let next = try checkFeed(versions, installed: "3.7.9")
+    #expect(next.release?.version == "Build 3.7.10")
+    #expect(!next.canInstall && !next.permitsAuto)
+    #expect(try checkFeed(versions, installed: "3.7.10").status == .current)
+}
+
 @Test func offersRequiredIntermediateBuildFirst() throws {
     let patch = fullRelease("1.9")
     let upgrade = fullRelease("2.0", rules: "<sparkle:minimumUpdateVersion>1.9</sparkle:minimumUpdateVersion>")

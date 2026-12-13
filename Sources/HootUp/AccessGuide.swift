@@ -21,7 +21,8 @@ struct Welcome: View {
     @State private var cli = WelcomeCLI()
     @State private var inverted = false
     var commandLink: () -> CommandLink? = { .current }
-    let onContinue: (Notice?) -> Void
+    enum Choice { case setUpInstalls, checkOnly }
+    let onContinue: (Choice, Notice?) -> Void
 
     var body: some View {
         VStack(spacing: 0) {
@@ -46,16 +47,16 @@ struct Welcome: View {
                     VStack(alignment: .leading, spacing: 6) {
                         Text("Welcome to Hoot-Up")
                             .font(.system(size: 25, weight: .bold, design: .rounded)).accessibilityAddTraits(.isHeader)
-                        Text("Check your apps without special permissions.")
+                        Text("Choose what to install. Auto-update starts off.")
                             .foregroundStyle(.primary.opacity(0.78))
                     }.padding(.leading, 24)
                 }.frame(height: 114)
 
                 VStack(alignment: .leading, spacing: 16) {
-                    intro("magnifyingglass", .hootIndigo, "How checks work",
-                          "Every six hours, Hoot-Up checks publishers and Homebrew and sends App Store IDs to Apple. It checks Google for Chrome, Xcode Releases for Xcode and GitHub for Hoot-Up.")
-                    intro("lock.shield.fill", .teal, "You choose what changes",
-                          "Auto-update starts off. App Management lets Hoot-Up replace or delete apps. Set it up now or later in Settings.")
+                    intro("lock.shield.fill", .teal, "Install updates with Hoot-Up",
+                          "Turn on App Management in System Settings to let Hoot-Up update or delete apps. Without it, macOS may block installs and restores.")
+                    intro("magnifyingglass", .hootIndigo, AppLocation.canConfigure ? "Both options check for updates" : "How checks work",
+                          "Hoot-Up checks now and every six hours while open. It contacts publishers, Homebrew, Google for Chrome, Xcode Releases and GitHub. App Store IDs go to Apple.")
                     WelcomeCommandRow(cli: $cli)
                         .onChange(of: phase, initial: true) { _, new in
                             if new == .active || cli.state == nil { cli.refresh(commandLink()) }
@@ -64,13 +65,15 @@ struct Welcome: View {
                 .padding(.horizontal, 22).padding(.top, 8).padding(.bottom, 20)
                 HStack(spacing: 12) {
                     if AppLocation.canConfigure {
-                        Button("Set Up & Check…") {
-                            start()
-                            AccessGuide.show()
-                        }.help("Start checking and open App Management")
+                        Button("Check Only") { start(.checkOnly) }
+                            .help("Check now without opening System Settings. Set up installs later in Settings → Privacy.")
+                        Button("Set Up App Management…") { start(.setUpInstalls) }
+                            .prominentGlass().keyboardShortcut(.defaultAction)
+                            .help("Start checking and open the App Management guide in System Settings")
+                    } else {
+                        Button("Check for Updates") { start(.checkOnly) }
+                            .prominentGlass().keyboardShortcut(.defaultAction)
                     }
-                    Button("Check for Updates") { start() }
-                        .prominentGlass().keyboardShortcut(.defaultAction)
                 }.controlSize(.large).buttonBorderShape(.capsule)
                 Button("Quit Hoot-Up") { dismiss() }.buttonStyle(.link).padding(.top, 12)
             }
@@ -79,8 +82,8 @@ struct Welcome: View {
         .background(Color(nsColor: .windowBackgroundColor))
     }
 
-    private func start() {
-        onContinue(cli.finish(using: commandLink()))
+    private func start(_ choice: Choice) {
+        onContinue(choice, cli.finish(using: commandLink()))
         dismiss()
     }
 
@@ -178,7 +181,7 @@ private struct AccessInstructions: View {
             .accessibilityLabel("Drag \(appURL.lastPathComponent) to App Management")
             .accessibilityHint("You can also use the Add button in System Settings.")
 
-            Text("If Hoot-Up is already listed, turn on its switch. Confirm in macOS if asked.")
+            Text("Turn on the switch next to **Hoot-Up**. If it’s already on, you’re ready. Confirm in macOS if asked.")
             Text("Can’t drop it? Click **+** and choose **\(appURL.lastPathComponent)**. You can also drag the owl into the file picker.")
                 .foregroundStyle(.secondary)
             Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([appURL]) }
