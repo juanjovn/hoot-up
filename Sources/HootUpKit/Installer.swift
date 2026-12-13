@@ -14,22 +14,30 @@ public struct RecoveryRequired: LocalizedError, Sendable {
 public enum PreviousCopy: Sendable, Equatable {
     case archived(SavedVersion)
     case trashed
+    case discarded
     case archiveUnavailable
     case retained(String)
+    case cleanupIncomplete(String)
 
     public var note: String? {
         switch self {
         case .archived: nil
         case .trashed: "Previous copy moved to Trash."
+        case .discarded: "Previous copy deleted after verification."
         case .archiveUnavailable: "Couldn’t save an archive. Previous copy moved to Trash."
         case .retained(let id): "Previous copy kept in ~/Library/Application Support/Hoot-Up/Backups/\(id)."
+        case .cleanupIncomplete(let id): "Cleanup failed. Files in ~/Library/Application Support/Hoot-Up/Backups/\(id) may be incomplete."
         }
     }
 }
 
 public struct ReplacementDenied: LocalizedError, Sendable {
+    var failedToReopen = false
     public var errorDescription: String? {
-        "macOS denied access. Check App Management, then retry or use the app’s own updater."
+        if failedToReopen {
+            return "macOS denied access. Check App Management and the original copy in Applications before reopening it."
+        }
+        return "macOS denied access. Check App Management, then retry or use the app’s own updater."
     }
 }
 
@@ -39,20 +47,23 @@ public enum Installer {
 
     /// Validate the download and exercise replacement on a disposable copy.
     public static func verify(_ item: Finding, progress: Update = { _ in }) async throws {
-        _ = try await process(InstallPlan(item), gate: nil, keepPrevious: false, approved: { true }, progress: progress)
+        _ = try await process(InstallPlan(item), gate: nil, policy: .trash, approved: { true },
+                              access: { _ in }, progress: progress)
     }
 
-    static func install(_ plan: InstallPlan, keepPrevious: Bool, gate: CommitGate,
-                        approved: @Sendable () async -> Bool, progress: Update) async throws -> Installation {
-        guard let result = try await process(plan, gate: gate, keepPrevious: keepPrevious,
-                                             approved: approved, progress: progress) else {
+    static func install(_ plan: InstallPlan, policy: PreviousVersionPolicy, gate: CommitGate,
+                        approved: @Sendable () async -> Bool, access: UpdateBatch.Access,
+                        progress: Update) async throws -> Installation {
+        guard let result = try await process(plan, gate: gate, policy: policy, approved: approved,
+                                             access: access, progress: progress) else {
             throw Issue("The app was not installed.")
         }
         return result
     }
 
-    private static func process(_ plan: InstallPlan, gate: CommitGate?, keepPrevious: Bool,
-                                approved: @Sendable () async -> Bool, progress: Update) async throws -> Installation? {
+    private static func process(_ plan: InstallPlan, gate: CommitGate?, policy: PreviousVersionPolicy,
+                                approved: @Sendable () async -> Bool, access: UpdateBatch.Access,
+                                progress: Update) async throws -> Installation? {
         let item = plan.item
         guard let release = item.release, !release.usesBuildAsVersion, let file = release.file,
               item.app.source == .sparkle || item.app.source == .catalog else {
@@ -116,15 +127,21 @@ public enum Installer {
                 guard await approved() else { throw Issue("Update choices changed. Review the update again.") }
                 await progress("Installing")
                 previous = try await replace(installed, with: verified, store: .standard, scratch: scratch,
-                                             saving: keepPrevious ? release : nil, progress: progress) {
+                                             saving: policy == .archive ? release : nil, discard: policy == .discard,
+                                             progress: progress) {
                     if let checked = plan.checked, !Finding.isFreshForScheduling(checked) {
                         throw Issue("The update check expired. Check again before installing.")
                     }
                 }
+                // Commit order can differ from the order download tasks finish
+                // cleaning up their staging directories.
+                await access(true)
             } catch {
+                if error is ReplacementDenied { await access(false) }
                 if let request = plan.reopen, !(error is RecoveryRequired) {
                     await progress("Reopening original")
                     guard await reopen(request, verified: installed, at: app.url) else {
+                        if error is ReplacementDenied { throw ReplacementDenied(failedToReopen: true) }
                         throw Issue("Update stopped. Check the original copy in Applications before reopening it.")
                     }
                 }
@@ -522,6 +539,10 @@ public enum Installer {
     }
 }
 extension Installer {
+    public static func deletePreviousVersions(_ selection: [SavedVersion]) async throws -> VersionCleanup {
+        try VersionStore.standard.delete(selection)
+    }
+
     public static func previousVersions() async -> [SavedVersion] {
         // A CLI restore or install may be reading an archive at the expiry boundary.
         let store = VersionStore.standard
@@ -604,7 +625,8 @@ extension Installer {
     }
 
     private static func replace(_ installed: VerifiedUpdate, with candidate: VerifiedUpdate,
-                                store: VersionStore, scratch: URL, saving release: Release?, progress: Update,
+                                store: VersionStore, scratch: URL, saving release: Release?, discard: Bool = false,
+                                progress: Update,
                                 beforeSwap: () throws -> Void = {}) async throws -> PreviousCopy {
         let app = installed.app
         let backup = try commit(candidate.app.url, to: app.url, backups: store.backups(), recheck: {
@@ -621,7 +643,7 @@ extension Installer {
         let outcome = try await Task.detached {
             try retire(backup, save: release.map { release in
                 { try archive(backup, old: installed, new: candidate, release: release, scratch: scratch, store: store) }
-            }, confirm: {
+            }, discard: discard, confirm: {
                 try candidate.confirm(at: app.url)
                 try installed.confirm(at: backup)
             }, trash: { try fm.trashItem(at: $0, resultingItemURL: nil) })
@@ -630,7 +652,7 @@ extension Installer {
         return outcome
     }
 
-    static func retire(_ backup: URL, save: (() throws -> SavedVersion)?, confirm: () throws -> Void,
+    static func retire(_ backup: URL, save: (() throws -> SavedVersion)?, discard: Bool = false, confirm: () throws -> Void,
                        trash: (URL) throws -> Void) throws -> PreviousCopy {
         let folder = backup.deletingLastPathComponent()
         let archived: SavedVersion?
@@ -646,6 +668,11 @@ extension Installer {
             if let archived {
                 try fm.removeItem(at: backup)
                 result = .archived(archived)
+            } else if discard && save == nil {
+                // Only after confirming both the installed and displaced bundles.
+                // A failed archive, restore or recovery never chooses this path.
+                try fm.removeItem(at: backup)
+                result = .discarded
             } else {
                 try trash(backup)
                 result = save == nil ? .trashed : .archiveUnavailable
@@ -653,6 +680,7 @@ extension Installer {
             _ = rmdir(folder.path)
             return result
         } catch {
+            guard (try? confirm()) != nil else { return .cleanupIncomplete(folder.lastPathComponent) }
             return .retained(folder.lastPathComponent)
         }
     }

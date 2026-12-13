@@ -31,15 +31,40 @@ public struct UpdateEvent: Codable, Identifiable, Equatable, Sendable {
     }
 }
 
+public enum PreviousVersionPolicy: String, Sendable, Encodable {
+    case archive, trash, discard
+
+    public init(_ prefs: UserDefaults) {
+        // Older versions had only a switch. Off meant Trash, never deletion.
+        if let raw = prefs.string(forKey: "previousVersionPolicy"), let saved = Self(rawValue: raw) {
+            self = saved
+        } else {
+            self = prefs.object(forKey: "keepPrevious") as? Bool == false ? .trash : .archive
+        }
+    }
+
+    public func save(in prefs: UserDefaults) {
+        prefs.set(rawValue, forKey: "previousVersionPolicy")
+    }
+
+    public var explanation: String {
+        switch self {
+        case .archive: "Hoot-Up keeps one previous version per app for 7 days in History, with Trash as a fallback."
+        case .trash: "Hoot-Up moves the previous version of each app to Trash."
+        case .discard: "After verifying each update, Hoot-Up permanently deletes the previous app without using Trash."
+        }
+    }
+}
+
 public struct UpdatePreferences: Sendable {
-    public let keepPrevious: Bool
+    public let previousVersions: PreviousVersionPolicy
     public let includePreviews: Bool
     public let excluded: Set<String>
     public let skipped: [String: Set<String>]
     public let recovery: [String: String]
 
     public init(_ prefs: UserDefaults) {
-        keepPrevious = prefs.object(forKey: "keepPrevious") as? Bool ?? true
+        previousVersions = PreviousVersionPolicy(prefs)
         includePreviews = prefs.bool(forKey: "includeXcodePreviews")
         excluded = Set(prefs.stringArray(forKey: "excluded") ?? [])
         recovery = prefs.dictionary(forKey: "recovery") as? [String: String] ?? [:]

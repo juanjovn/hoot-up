@@ -1,16 +1,61 @@
 import SwiftUI
 import HootUpKit
 
-/// One glass surface per control. The sliding selection is an inset tint,
-/// so the glass samples the sky once across the whole navigation control.
+/// Settings and the main window use the same control and selection motion.
+struct HootTabs<Choice: CaseIterable & RawRepresentable & Hashable>: View where Choice.RawValue == String {
+    let label: String
+    @Binding var choice: Choice
+    var tabWidth: CGFloat?
+    @Namespace private var selection
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorSchemeContrast) private var contrast
+    @State private var hovered: Choice?
+
+    var body: some View {
+        if #available(macOS 26, *) {
+            HStack(spacing: 1) {
+                ForEach(Array(Choice.allCases), id: \.self) { tab in
+                    let selected = tab == choice
+                    Button { choice = tab } label: {
+                        Text(tab.rawValue)
+                            .font(.system(size: 13, weight: selected ? .semibold : .medium))
+                            .lineLimit(1).frame(width: tabWidth, height: 30)
+                            .frame(maxWidth: tabWidth == nil ? .infinity : nil)
+                            .foregroundStyle(selected ? .white : Color.primary)
+                            .background {
+                                if selected {
+                                    Capsule()
+                                        .fill(Color.hootIndigo.gradient)
+                                        .overlay(Capsule().strokeBorder(.white.opacity(contrast == .increased ? 0.9 : 0.26)))
+                                        .matchedGeometryEffect(id: "selection", in: selection)
+                                } else if hovered == tab {
+                                    Capsule().fill(.primary.opacity(0.08))
+                                }
+                            }
+                            .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(selected ? .isSelected : [])
+                    .onHover { inside in hovered = inside ? tab : nil }
+                }
+            }
+            .animation(reduceMotion ? nil : .snappy(duration: 0.24), value: choice)
+            .padding(4)
+            .glassEffect(.regular.interactive(), in: Capsule())
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel(label)
+        } else {
+            Picker(label, selection: $choice) {
+                ForEach(Array(Choice.allCases), id: \.self) { Text($0.rawValue).tag($0) }
+            }.labelsHidden().pickerStyle(.segmented).fixedSize(horizontal: tabWidth != nil, vertical: true)
+        }
+    }
+}
+
 struct AppNavigation: View {
     @Bindable var model: Library
     @Binding var filter: Source?
     @FocusState private var searching: Bool
-    @Namespace private var selection
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.colorSchemeContrast) private var contrast
-    @State private var hovered: Page?
 
     var body: some View {
         Group {
@@ -25,42 +70,8 @@ struct AppNavigation: View {
 
     private var controls: some View {
         HStack(spacing: 11) {
-            if #available(macOS 26, *) {
-                HStack(spacing: 1) {
-                    ForEach(Page.allCases, id: \.self) { page in
-                        let selected = page == model.page
-                        Button { model.page = page } label: {
-                            Text(page.rawValue)
-                                .font(.system(size: 13, weight: selected ? .semibold : .medium))
-                                .lineLimit(1).frame(width: 83, height: 30)
-                                .foregroundStyle(selected ? .white : Color.primary)
-                                .background {
-                                    if selected {
-                                        Capsule()
-                                            .fill(Color.hootIndigo.gradient)
-                                            .overlay(Capsule().strokeBorder(.white.opacity(contrast == .increased ? 0.9 : 0.26)))
-                                            .matchedGeometryEffect(id: "selection", in: selection)
-                                    } else if hovered == page {
-                                        Capsule().fill(.primary.opacity(0.08))
-                                    }
-                                }
-                                .contentShape(Capsule())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityAddTraits(selected ? .isSelected : [])
-                        .onHover { inside in hovered = inside ? page : nil }
-                    }
-                }
-                .animation(reduceMotion ? nil : .snappy(duration: 0.24), value: model.page)
-                .padding(4)
-                .glassEffect(.regular.interactive(), in: Capsule())
-                .accessibilityElement(children: .contain)
-                .accessibilityLabel("View")
-            } else {
-                Picker("Show", selection: $model.page) {
-                    ForEach(Page.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-                }.labelsHidden().pickerStyle(.segmented).fixedSize()
-            }
+            HootTabs(label: "View", choice: $model.page, tabWidth: 83)
+
             Spacer(minLength: 0)
             if model.page == .library {
                 Menu {

@@ -102,13 +102,13 @@ struct HootUpdateSettings: View {
 
 struct HootUpdateCommand: View {
     let model: Library
+    let main: MainWindow
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {
         if HootRelease.enabled {
             Button(model.hootRelease == nil ? "Check for Hoot-Up Updates…" : "View Hoot-Up Update…") {
-                openWindow(id: "main")
-                NSApplication.shared.activate(ignoringOtherApps: true)
+                guard main.show(using: openWindow) else { return }
                 model.showHootUpUpdate()
                 if model.hootRelease == nil { model.checkHootUp(manual: true) }
             }.disabled(!model.canCheck || model.checkingHootUp)

@@ -91,7 +91,7 @@ public struct Installation: Sendable {
     public var needsAttention: Bool {
         if reopenWarning != nil { return true }
         switch previous {
-        case .archiveUnavailable, .retained: return true
+        case .archiveUnavailable, .retained, .cleanupIncomplete: return true
         default: return false
         }
     }
@@ -107,6 +107,7 @@ public enum InstallResult: Sendable {
 public enum UpdateBatch {
     public static let maximum = 3
     public typealias Approval = @MainActor @Sendable (InstallPlan) -> Bool
+    public typealias Access = @MainActor @Sendable (_ allowed: Bool) -> Void
     public typealias Progress = @MainActor @Sendable (Finding, String) -> Void
     public typealias Completion = @MainActor @Sendable (Finding, InstallResult) -> Void
     typealias Operation = @Sendable (InstallPlan, CommitGate) async throws -> Installation
@@ -117,15 +118,15 @@ public enum UpdateBatch {
         return min(capacity, max(1, requested))
     }
 
-    @MainActor public static func run(_ plans: [InstallPlan], lock: UpdateLock, keepPrevious: Bool,
-                                      jobs: Int = maximum, approve: @escaping Approval,
+    @MainActor public static func run(_ plans: [InstallPlan], lock: UpdateLock, policy: PreviousVersionPolicy,
+                                      jobs: Int = maximum, access: @escaping Access = { _ in }, approve: @escaping Approval,
                                       progress: @escaping Progress, completed: @escaping Completion) async {
         defer { withExtendedLifetime(lock) {} }
         let free = (try? Installer.availableBytes(FileManager.default.temporaryDirectory)) ?? 0
         await schedule(plans, jobs: parallelism(jobs, available: free), approve: approve,
                        progress: progress, completed: completed) { plan, gate in
-            try await Installer.install(plan, keepPrevious: keepPrevious, gate: gate,
-                                        approved: { await approve(plan) }) { stage in
+            try await Installer.install(plan, policy: policy, gate: gate,
+                                        approved: { await approve(plan) }, access: access) { stage in
                 await progress(plan.item, stage)
             }
         }

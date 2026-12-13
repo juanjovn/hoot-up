@@ -45,6 +45,11 @@ public struct SavedVersion: Codable, Equatable, Identifiable, Sendable {
     }
 }
 
+public struct VersionCleanup: Sendable {
+    public let removed: [SavedVersion]
+    public let remaining: [SavedVersion]
+}
+
 /// Routine archives and emergency copies deliberately live in separate trees.
 /// Cleanup only touches known files in private, UUID-named version directories.
 struct VersionStore: Sendable {
@@ -153,12 +158,53 @@ struct VersionStore: Sendable {
 
     /// Do not prune an emergency copy, an incomplete transaction, an unrecognized
     /// directory, or any extra files the user placed alongside an archive.
-    func remove(_ saved: SavedVersion) {
+    @discardableResult
+    func remove(_ saved: SavedVersion) -> Bool {
         let url = folder(saved.id)
-        guard (try? root(create: false)) != nil, (try? read(url)) == saved else { return }
-        guard unlink(Self.archive(in: url).path) == 0 else { return }
-        _ = unlink(url.appendingPathComponent(Self.record).path)
-        _ = rmdir(url.path)
+        guard (try? root(create: false)) != nil, (try? read(url)) == saved else { return false }
+        let flags = O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC
+        let support = open(base.path, flags)
+        guard support >= 0 else { return false }
+        defer { close(support) }
+        let parent = openat(support, versions.lastPathComponent, flags)
+        guard parent >= 0 else { return false }
+        defer { close(parent) }
+        let fd = openat(parent, saved.id.uuidString, flags)
+        guard fd >= 0 else { return false }
+        defer { close(fd) }
+
+        // Pin the directory and both files while verifying a user selection.
+        // Never recursively delete a folder, even if it still has our UUID.
+        func identity(_ name: String) -> ino_t? {
+            var entry = stat()
+            guard fstatat(fd, name, &entry, AT_SYMLINK_NOFOLLOW) == 0,
+                  entry.st_mode & S_IFMT == S_IFREG, entry.st_uid == getuid(),
+                  entry.st_nlink == 1 else { return nil }
+            return entry.st_ino
+        }
+        func sameFolder() -> Bool {
+            var live = stat(), opened = stat()
+            return fstat(fd, &opened) == 0 && lstat(url.path, &live) == 0 &&
+                live.st_ino == opened.st_ino && live.st_dev == opened.st_dev
+        }
+        guard sameFolder(), let payload = identity(Self.payload), let record = identity(Self.record) else { return false }
+        guard let checked = try? Self.fingerprint(Self.archive(in: url)),
+              checked.size == saved.size, checked.digest == saved.digest,
+              (try? read(url)) == saved, sameFolder(),
+              identity(Self.record) == record, identity(Self.payload) == payload,
+              unlinkat(fd, Self.payload, 0) == 0 else { return false }
+        if identity(Self.record) == record { _ = unlinkat(fd, Self.record, 0) }
+        if sameFolder() { _ = unlinkat(parent, saved.id.uuidString, AT_REMOVEDIR) }
+        return true
+    }
+
+    /// Only the exact tickets in the confirmation are eligible. Another client
+    /// may have published a newer archive while the dialog was open.
+    func delete(_ selection: [SavedVersion], now: Date = Date()) throws -> VersionCleanup {
+        let lock = try UpdateLock(store: self)
+        defer { withExtendedLifetime(lock) {} }
+        let removed = selection.filter { remove($0) }
+        return VersionCleanup(removed: removed, remaining: list(now: now))
     }
 
     func list(now: Date = Date(), prune: Bool = false) -> [SavedVersion] {

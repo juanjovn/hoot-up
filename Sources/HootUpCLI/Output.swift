@@ -168,15 +168,17 @@ struct AppRow: Encodable {
 struct Report: Encodable {
     let command: String
     let dryRun: Bool
+    let previousVersionPolicy: PreviousVersionPolicy?
     var apps: [AppRow]
     struct Summary: Encodable {
         let total, updates, installed, verified, failed, warnings: Int
     }
     let summary: Summary
 
-    init(_ command: Command, _ apps: [AppRow]) {
+    init(_ command: Command, _ apps: [AppRow], policy: PreviousVersionPolicy? = nil) {
         self.command = command.verb.rawValue
         dryRun = command.dryRun
+        previousVersionPolicy = command.verb == .update ? policy : nil
         self.apps = apps
         summary = Summary(total: apps.count, updates: apps.filter(\.hasUpdate).count,
                           installed: apps.filter { $0.status == .installed }.count,
@@ -186,6 +188,7 @@ struct Report: Encodable {
 
     func printResult(_ options: Command) {
         if options.json { Terminal.json(self); return }
+        if dryRun, let previousVersionPolicy { print(previousVersionPolicy.explanation) }
         for row in apps {
             if options.verb == .list {
                 print(row.line)

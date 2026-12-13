@@ -16,6 +16,10 @@ Quitting another app always needs an explicit review. Approval is tied to a spec
 
 The optional command is a user-owned link in `~/.local/bin`. Keep this folder private to your account. Hoot-Up leaves existing commands and shell startup files alone. Run the CLI without elevated privileges. Review terminal output before sharing it, including JSON, which can reveal local paths, app names and versions.
 
+App Management in Settings reports the last allowed or denied app replacement from this build of Hoot-Up. The result can differ by target app and may change after you edit permissions. Hoot-Up never writes to another app as a permission probe. Use **Manage…** to inspect the current macOS setting.
+
+Archive cleanup uses the same lock as installation and restoration. It verifies the selected records and archive digests, and leaves unrelated files and recovery folders alone. The optional **Don’t keep a copy** policy takes effect after confirmation. It applies to future verified updates from the app and CLI, including unattended installs. Restores still move the displaced app to Trash.
+
 ## Hoot-Up releases
 
 Official builds starting with 1.0 build 7 contain an Ed25519 public key. The corresponding private key stays in the maintainer’s Keychain. The [release feed](https://github.com/juanjovn/hoot-up/blob/main/Updates/appcast.xml) and the exact DMG each have their own signature. Hoot-Up checks the feed before parsing it and verifies the DMG before mounting it. It accepts only newer builds from the expected repository. A valid release signature establishes that the signing key authorized those bytes. It cannot establish that the software is free of bugs or malware.

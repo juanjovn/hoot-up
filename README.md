@@ -47,7 +47,9 @@ Use steps 2 and 3 only if macOS can’t verify Hoot-Up and you trust the [offici
 
 Choose **Eject** if prompted, then **Check for Updates**. Checking needs no special permissions. Use **Review Updates** to choose what to install.
 
-Hoot-Up checks at launch and every six hours while running. Change the schedule in Settings or press **⌘R**. Closing the window keeps the scheduler running if the menu bar owl is enabled. Quit Hoot-Up to stop all checks.
+Hoot-Up checks at launch and every six hours while running. Change the schedule in **Settings → General** or press **⌘R**.
+
+**Prefer just the menu bar owl?** In **Settings → General**, leave **Show in menu bar** on and enable **Hide Dock icon when closed**. Close the window with **⌘W** and checks continue in the background. Choose **Open Hoot-Up** from the owl to bring back the window and Dock icon. Minimizing keeps the Dock icon visible. **Quit Hoot-Up** (⌘Q) stops all checks.
 
 ### Update Hoot-Up
 
@@ -67,7 +69,7 @@ The app checks signatures on both the release information and the DMG before ope
 | **Check again** | Check a new or changed app, or find the next release after a required intermediate update. |
 | **Couldn’t check** | See what went wrong. Choose **Check Again** for one app or **⌘R** for all of them. |
 
-**Updating several apps?** Hoot-Up 1.1 downloads and verifies up to three at once, with fewer jobs when space is tight. Each row shows its progress. It replaces apps one at a time so you only have to deal with one quit request at a time. You can follow the batch or stop it from the menu bar.
+**Updating several apps?** Hoot-Up downloads and verifies up to three at once, with fewer jobs when space is tight. Each row shows its progress. It replaces apps one at a time so you only have to deal with one quit request at a time. You can follow the batch or stop it from the menu bar.
 
 **Want an open app back after the update?** Save your work, choose **Update & Reopen…**, then confirm **Quit, Update & Reopen**. In a batch, open apps start unchecked. Tick only the ones you want to restart. Hoot-Up verifies each update before asking that app to quit. If it stays open for 45 seconds, Hoot-Up leaves it alone. It never forces an app to quit. The app decides which windows and documents to restore.
 
@@ -77,7 +79,7 @@ If you prefer to quit an app yourself, **On Quit** queues an eligible update for
 
 ### Keep track of Xcode
 
-Hoot-Up recognizes renamed and side-by-side Xcode installations in the Applications folders. It checks for compatible stable versions by default. Turn on **Settings → Xcode → Include betas and release candidates** to see previews too.
+Hoot-Up recognizes renamed and side-by-side Xcode installations in the Applications folders. It checks for compatible stable versions by default. Turn on **Settings → Tools → Xcode previews** to see previews too.
 
 Choose **Get Xcode…** under **Finish elsewhere**. When both a preview and a newer stable version are available, you can switch between them in the same panel. Hoot-Up compares product builds so it won’t offer a final release identical to an installed RC.
 
@@ -89,14 +91,14 @@ Hoot-Up never runs that command, handles your Apple credentials, replaces a tool
 
 ### Choose how much to automate
 
-- **App Management** is optional. Choose **Set Up & Check** at first launch or **Hoot-Up → App Management** later. Drag the owl from the guide to the settings list, or click **+** and select Hoot-Up. If it’s already listed, use its switch.
-- **Auto-update** starts off. Turning it on updates eligible closed apps immediately and after future checks. Major upgrades and phased releases stay manual. Unattended offers expire after 24 hours. If checks run only at launch, press **⌘R** to refresh expired offers.
+- **App Management** is optional. Choose **Set Up & Check** at first launch or **Hoot-Up → App Management** later. Drag the owl from the guide to the settings list, or click **+** and select Hoot-Up. If it’s already listed, use its switch. **Settings → Privacy** shows the last time a replacement from the Mac app was allowed or denied. This is a dated result. Choose **Manage…** to see the current switch in macOS. Terminal may have different permissions.
+- **Auto-update** starts off. Enable it in the main window or **Settings → Updates**. Hoot-Up updates eligible closed apps as soon as Settings closes and after future checks. Major upgrades and phased releases stay manual. Unattended offers expire after 24 hours. If checks run only at launch, press **⌘R** to refresh expired offers.
 - **Skip This Version** ignores a specific release. **Exclude from Automatic Updates** keeps an app manual. Unchecking a review row only changes that batch.
 - **Stop** cancels the batch, disables automatic updates and clears pending On Quit requests.
 
 ## Command line
 
-In Hoot-Up 1.1, open **Settings → Command line → Install CLI**. This creates `~/.local/bin/hoot-up`. Choose **Remove Link** there to undo it. The link follows updates to Hoot-Up at the same location. Neither action edits your shell files.
+**On first launch**, turn on **Install the hoot-up CLI** before continuing. It’s optional and off by default. **Already set up?** Open **Settings → Tools → Install CLI**. Both paths create `~/.local/bin/hoot-up` as a link to the command in Applications. Choose **Remove Link** in Tools to undo it. The link follows updates at the same location. Hoot-Up leaves existing commands and shell startup files alone.
 
 If Terminal can’t find the command, use `~/.local/bin/hoot-up` or paste the **Copy PATH Command** from Settings for the current session.
 
@@ -114,6 +116,7 @@ Use an exact name, bundle ID or absolute path from `list`. Quote names with spac
 <details>
 <summary>Automation, verification and exit codes</summary>
 
+- `update --dry-run` explains what will happen to the previous version. Update reports with `--json` include `previousVersionPolicy` (`archive`, `trash` or `discard`).
 - `check --all` includes current and unmanaged apps. `check --previews` adds Xcode betas and release candidates for this check.
 - `verify "My Editor"` downloads an eligible update and tests the exchange on a disposable copy. It leaves the installed app alone.
 - `update --all --yes --jobs 2 --json` runs without a prompt. Both `--all` and `--yes` skip running, excluded, skipped and manual-only releases. Set `--jobs` to 1, 2 or 3. Run as your normal user. If macOS denies installation access, review App Management or use the Mac app.
@@ -184,7 +187,19 @@ Hoot-Up rechecks both apps before an atomic exchange on the same volume. By defa
 
 **Restore only changes the app.** It cannot reverse data migrations. Older builds can lack security fixes or fail to read newer data. Hoot-Up checks the archive digest, signatures and installed copy again. A changed installation can prevent a restore.
 
-In **Settings → Previous versions**, turn off retention to use Trash for future updates. Hoot-Up removes expired archives in `~/Library/Application Support/Hoot-Up/Versions.noindex` while running or on the next launch. Clearing the attempts log leaves archives intact. If saving fails, the previous copy goes to Trash when possible.
+### Manage disk space
+
+In **History** or **Settings → Storage**, check the total size of saved versions. Click the trash icon beside one copy or choose **Delete All…**. With a search active in History, **Delete Matches…** includes only the results shown. Confirm to permanently delete the selected archives. Installed apps, update attempts and emergency recovery folders stay intact.
+
+Use **After each update** to set the policy for future updates in Hoot-Up and Terminal.
+
+| Choice | What happens to the previous app |
+| --- | --- |
+| **Keep for 7 days** (default) | Keep one compressed copy per app. If archiving fails, Hoot-Up tries to use Trash. |
+| **Move to Trash** | The old app still uses storage until you empty Trash. This preserves the previous switch’s off setting. |
+| **Don’t keep a copy** | After confirmation, future verified installs permanently remove the previous app. This includes automatic updates. You can’t restore those copies. |
+
+Changing the policy leaves existing archives on their normal schedule. Hoot-Up removes expired archives in `~/Library/Application Support/Hoot-Up/Versions.noindex` while running or on the next launch. **Clear All Attempts…** clears the log and the previous access result. Your archives stay available.
 
 If the exchange can’t be confirmed, Hoot-Up stops the batch, turns off automatic updates and pauses that app. Open **History → Recovery needed** to inspect the installed app and its recovery copy. The separate `~/Library/Application Support/Hoot-Up/Backups` folder also holds old copies when Trash is unavailable. Routine cleanup never removes these copies.
 

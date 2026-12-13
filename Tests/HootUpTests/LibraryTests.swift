@@ -116,9 +116,9 @@ private func sample(_ name: String = "Sample", from: String = "1.0", to: String 
         model.apply([live, intermediate])
         #expect(model.updates.isEmpty && model.ready.isEmpty && model.elsewhere.isEmpty)
         #expect(model.checked == 1 && model.needsCheck == [intermediate] && model.incomplete)
-        #expect(model.keepPrevious)
-        model.keepPrevious = false
-        #expect(!Library(prefs: prefs).keepPrevious)
+        #expect(model.retention == .archive)
+        model.setRetention(.trash)
+        #expect(Library(prefs: prefs).retention == .trash)
     }
 }
 
@@ -225,5 +225,73 @@ private func sample(_ name: String = "Sample", from: String = "1.0", to: String 
         #expect(model.title == "Check incomplete")
         model.checkHootUp(manual: true)
         #expect(!model.checkingHootUp && model.hootError == "Unavailable")
+    }
+}
+
+@Test @MainActor func appManagementReflectsOnlyGuiExchangeEvidence() {
+    preferences { prefs in
+        let item = sample()
+        _ = UpdateEvent.record(item, "Updated from Terminal", success: true, in: prefs)
+        #expect(Library(prefs: prefs).lastReplacement == nil)
+        let success = ReplacementResult(allowed: true)
+        success.save(in: prefs)
+        #expect(Library(prefs: prefs).lastReplacement == success)
+        let denied = ReplacementResult(allowed: false)
+        denied.save(in: prefs)
+        let model = Library(prefs: prefs)
+        #expect(model.lastReplacement == denied)
+        model.clearHistory()
+        #expect(model.lastReplacement == nil)
+        #expect(ReplacementResult.load(prefs) == nil)
+    }
+}
+
+@Test @MainActor func legacyChoicesNeverOptIntoDeletionAndNewChoicesAlsoApplyInTerminal() {
+    preferences { prefs in
+        _ = UpdateEvent.record(sample(), "Updated", success: true, in: prefs)
+        prefs.set(false, forKey: "keepPrevious")
+        #expect(UpdatePreferences(prefs).previousVersions == .trash)
+        prefs.set(true, forKey: "keepPrevious")
+        let model = Library(prefs: prefs)
+        #expect(model.retention == .archive)
+        model.setRetention(.discard)
+        #expect(Library(prefs: prefs).retention == .discard)
+        #expect(UpdatePreferences(prefs).previousVersions == .discard)
+        model.setRetention(.archive)
+        #expect(UpdatePreferences(prefs).previousVersions == .archive)
+        prefs.set("unrecognized", forKey: "previousVersionPolicy")
+        #expect(UpdatePreferences(prefs).previousVersions == .archive)
+        #expect(UpdateEvent.recent(prefs).count == 1)
+    }
+}
+
+@Test @MainActor func hidingTheDockAlwaysRequiresAnOptInAndMenuAccess() {
+    preferences { prefs in
+        #expect(!MainWindow.hideWhenClosed(prefs))
+        prefs.set(true, forKey: "hideDockWhenClosed")
+        #expect(MainWindow.hideWhenClosed(prefs))
+        prefs.set(false, forKey: "showMenu")
+        #expect(!MainWindow.hideWhenClosed(prefs))
+        prefs.set(true, forKey: "showMenu")
+        #expect(MainWindow.hideWhenClosed(prefs))
+        prefs.set(false, forKey: "hideDockWhenClosed")
+        #expect(!MainWindow.hideWhenClosed(prefs))
+    }
+}
+
+@Test @MainActor func staleInstancesCannotApproveAnOldDiscardPolicy() {
+    preferences { prefs in
+        let first = Library(prefs: prefs)
+        first.setRetention(.discard)
+        let second = Library(prefs: prefs)
+        #expect(second.retention == .discard)
+        second.setRetention(.archive)
+        #expect(!first.matchesRetention(.discard))
+        #expect(first.retention == .archive)
+        #expect(first.matchesRetention(.archive))
+        second.setRetention(.trash)
+        first.refreshJournal()
+        #expect(first.retention == .trash)
+        #expect(UpdatePreferences(prefs).previousVersions == .trash)
     }
 }

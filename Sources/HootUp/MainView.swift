@@ -32,6 +32,13 @@ struct MainView: View {
                         .foregroundStyle(notice.warning ? Color.orange : Color.green)
                     Text(notice.message).fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 0)
+                    if let command = notice.command {
+                        Button("Copy Command") {
+                            NSPasteboard.general.clearContents()
+                            NSPasteboard.general.setString(command, forType: .string)
+                            model.notice = Notice(message: "Command copied. Paste it into Terminal to check for updates.")
+                        }.help(command)
+                    }
                     if notice.history && model.page != .history {
                         Button("View History") { model.page = .history; model.notice = nil }.buttonStyle(.link)
                     }
@@ -84,11 +91,11 @@ struct MainView: View {
         .onChange(of: model.page) { _, _ in model.query = ""; filter = nil }
         .disabled(model.starting)
         .sheet(isPresented: $model.welcome, onDismiss: { model.dismissWelcome() }) {
-            Welcome(onContinue: { model.allowChecks() })
+            Welcome(onContinue: { model.allowChecks(welcomeNotice: $0) })
         }
         .sheet(isPresented: $model.settings, onDismiss: {
             model.refreshXcodeChannel()
-            model.refreshDisk()
+            model.refreshDisk(schedule: true)
         }) { Preferences(model: model) }
         .alert("Restore \(model.restoreChoice?.name ?? "app")?", isPresented: Binding(
             get: { model.restoreChoice != nil }, set: { if !$0 { model.restoreChoice = nil } }
@@ -158,11 +165,8 @@ struct MainView: View {
                 RecoveryRow(model: model, path: path)
             }
         }
-        if !backups.isEmpty {
-            section("Previous versions", count: backups.count)
-            ForEach(backups) { saved in
-                PreviousRow(model: model, saved: saved)
-            }
+        if model.query.isEmpty || !backups.isEmpty || model.cleanupNotice != nil {
+            SavedCopies(model: model, copies: backups)
         }
         if events.isEmpty && backups.isEmpty && holds.isEmpty {
             if model.query.isEmpty {

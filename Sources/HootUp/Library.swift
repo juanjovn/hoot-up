@@ -10,6 +10,7 @@ struct Notice: Equatable {
     let message: String
     var warning = false
     var history = false
+    var command: String?
 }
 
 struct BatchResult {
@@ -51,6 +52,7 @@ struct BatchResult {
     var blocked = Set<String>()
     var openApps = Set<String>()
     var welcome = false
+    private var welcomeNotice: Notice?
     var settings = false
     var confirmAuto = false
     var review = [Finding]() {
@@ -65,6 +67,9 @@ struct BatchResult {
     }
     var history = [UpdateEvent]()
     var versions = [SavedVersion]()
+    private(set) var cleaningVersions = false
+    var cleanupNotice: Notice?
+    private(set) var lastReplacement: ReplacementResult?
     var restoreChoice: SavedVersion?
     var notice: Notice?
     var hootRelease: HootRelease?
@@ -76,7 +81,7 @@ struct BatchResult {
     var updatingHootUp: SelfUpdateStep?
     var confirmHootUp = false
     private var hootCheck: Task<Void, Never>?
-    var keepPrevious = true { didSet { prefs.set(keepPrevious, forKey: "keepPrevious") } }
+    private(set) var retention: PreviousVersionPolicy = .archive
     private(set) var recovery = [String: String]() { didSet { prefs.set(recovery, forKey: "recovery") } }
     private(set) var checking: String?
     private(set) var restoring = false
@@ -102,7 +107,10 @@ struct BatchResult {
     private var localRefresh: Task<Void, Never>?
     private var archiveRefresh: Task<Void, Never>?
     private var lastPrune: Date?
-    var busy: Bool { confirmingRestart || scanning || checking != nil || updatingApps || updatingHootUp != nil }
+    var busy: Bool { confirmingRestart || scanning || checking != nil || updatingApps || updatingHootUp != nil || cleaningVersions }
+    var canCleanVersions: Bool {
+        allowed && !quitting && !busy && restoreChoice == nil && review.isEmpty && !confirmAuto && !confirmHootUp
+    }
     var canCheck: Bool {
         allowed && !quitting && !welcome && !busy && review.isEmpty && !confirmAuto && !settings &&
             restoreChoice == nil && !confirmHootUp
@@ -122,6 +130,7 @@ struct BatchResult {
         if confirmingRestart { return "Finishing update…" }
         if !allowed { return "Welcome to Hoot-Up" }
         if updatingHootUp != nil { return "Updating Hoot-Up…" }
+        if cleaningVersions { return "Removing copies…" }
         if scanning { return "Checking apps…" }
         if checking != nil { return "Checking again…" }
         if restoring { return "Restoring app…" }
@@ -136,6 +145,7 @@ struct BatchResult {
     var subtitle: String {
         if confirmingRestart { return "Checking the new copy of Hoot-Up" }
         if let updatingHootUp { return updatingHootUp.label }
+        if cleaningVersions { return "Verifying the selected archives" }
         if scanning { return total == 0 ? "Looking for apps on this Mac" : "\(scanned) of \(total) apps scanned" }
         if let checking { return items.first(where: { $0.id == checking })?.app.name ?? "Looking for changes" }
         if stopping { return "Finishing any changes already made" }
@@ -153,18 +163,20 @@ struct BatchResult {
 
     init(prefs: UserDefaults = .standard) {
         self.prefs = prefs
-        prefs.register(defaults: ["hours": 6, "keepPrevious": true])
+        prefs.register(defaults: ["hours": 6])
         hours = prefs.integer(forKey: "hours")
-        keepPrevious = prefs.bool(forKey: "keepPrevious")
+        retention = PreviousVersionPolicy(prefs)
         recovery = prefs.dictionary(forKey: "recovery") as? [String: String] ?? [:]
         automatic = prefs.bool(forKey: "allowedChecks") && prefs.bool(forKey: "automatic")
         excluded = Set(prefs.stringArray(forKey: "excluded") ?? [])
         skipped = UpdatePreferences(prefs).skipped
         history = UpdateEvent.recent(prefs)
+        lastReplacement = ReplacementResult.load(prefs)
     }
 
     // Terminal can finish a batch while this window is in the background.
     func refreshJournal() {
+        if !updatingApps && review.isEmpty { retention = PreviousVersionPolicy(prefs) }
         let latest = UpdateEvent.recent(prefs)
         if latest != history {
             history = latest
@@ -236,8 +248,9 @@ struct BatchResult {
         }
     }
 
-    func allowChecks() {
+    func allowChecks(welcomeNotice: Notice? = nil) {
         guard !AppLocation.isTransient else { return }
+        self.welcomeNotice = welcomeNotice
         prefs.set(true, forKey: "allowedChecks")
         allowed = true
     }
@@ -245,8 +258,12 @@ struct BatchResult {
     func dismissWelcome() {
         // A system dismissal or Quit cannot opt the user into network checks.
         // Terminate after the sheet has closed so it cannot block the quit.
-        if allowed { refreshVersions(); scan() }
-        else if !quitting { NSApp.terminate(nil) }
+        if allowed {
+            refreshVersions()
+            scan()
+            if let welcomeNotice { notice = welcomeNotice }
+            welcomeNotice = nil
+        } else if !quitting { NSApp.terminate(nil) }
     }
 
     func prepareToQuit() -> Task<Void, Never>? {
@@ -254,7 +271,7 @@ struct BatchResult {
         hootCheck?.cancel()
         localRefresh?.cancel()
         archiveRefresh?.cancel()
-        worker?.cancel()
+        if !cleaningVersions { worker?.cancel() }
         // A deliberate Quit must not be mistaken for a startup crash.
         return restartWait ?? worker
     }
@@ -360,13 +377,14 @@ struct BatchResult {
     private var wasScheduled = false
 
     func refreshVersionsIfDue() {
-        guard allowed, !quitting, !updatingApps else { return }
+        guard allowed, !quitting, !updatingApps, !cleaningVersions else { return }
         if let lastPrune, Date().timeIntervalSince(lastPrune) < 3600,
            !versions.contains(where: { $0.expires <= Date() }) { return }
         refreshVersions()
     }
 
     private func refreshVersions() {
+        guard !cleaningVersions else { return }
         archiveRefresh?.cancel()
         archiveRefresh = Task {
             let recent = await Installer.previousVersions()
@@ -374,6 +392,71 @@ struct BatchResult {
             versions = recent
             lastPrune = Date()
         }
+    }
+
+    func setRetention(_ policy: PreviousVersionPolicy) {
+        guard !updatingApps, !cleaningVersions, !quitting else {
+            cleanupNotice = Notice(message: "Wait for the current operation to finish before changing this setting.", warning: true)
+            return
+        }
+        do {
+            // The CLI and another running copy cannot change the disposition
+            // of an in-flight update while it holds this same lock.
+            let lock = prefs === UserDefaults.standard ? try UpdateLock.acquire() : nil
+            defer { withExtendedLifetime(lock) {} }
+            policy.save(in: prefs)
+            prefs.synchronize()
+            retention = policy
+            cleanupNotice = nil
+        } catch {
+            cleanupNotice = Notice(message: Self.message(error, fallback: "Couldn’t change how previous versions are kept."), warning: true)
+        }
+    }
+
+    func matchesRetention(_ approved: PreviousVersionPolicy) -> Bool {
+        let current = PreviousVersionPolicy(prefs)
+        if retention != current { retention = current }
+        return current == approved
+    }
+
+    func deleteVersions(_ selection: [SavedVersion]) {
+        guard !selection.isEmpty else { return }
+        guard canCleanVersions, selection.allSatisfy(versions.contains) else {
+            cleanupNotice = Notice(message: "The list changed or an update is running. Review the copies and try again.", warning: true)
+            return
+        }
+        archiveRefresh?.cancel()
+        cleanupNotice = nil
+        cleaningVersions = true
+        worker = Task {
+            defer {
+                worker = nil
+                cleaningVersions = false
+                if !quitting {
+                    if page == .history { updateNavigation += 1 }
+                    refreshXcodeChannel()
+                    refreshDisk(schedule: true)
+                }
+            }
+            do {
+                let result = try await Installer.deletePreviousVersions(selection)
+                versions = result.remaining
+                let count = result.removed.count
+                let summary = count == 1 ? "Deleted 1 copy" : "Deleted \(count) copies"
+                let size = count > 0 ? " · \(result.removed.storageSize)" : ""
+                let failure = count < selection.count
+                let detail = failure ? ". Some copies changed or couldn’t be deleted." : ""
+                cleanupNotice = Notice(message: summary + size + detail, warning: failure)
+            } catch {
+                cleanupNotice = Notice(message: Self.message(error, fallback: "Couldn’t delete the selected copies."), warning: true)
+            }
+        }
+    }
+
+    private func recordReplacement(allowed: Bool) {
+        let result = ReplacementResult(allowed: allowed)
+        lastReplacement = result
+        result.save(in: prefs)
     }
 
     func apply(_ findings: [Finding], checkedPaths: Set<String> = [], lookupStarted: Date = Date()) {
@@ -426,6 +509,7 @@ struct BatchResult {
                 }
             }
             refreshXcodeChannel()
+            if silent { refreshDisk(schedule: true) }
         }
     }
 
@@ -607,6 +691,11 @@ struct BatchResult {
                continueAutomatic: Bool = false) {
         guard canCheck, !targets.isEmpty, !scheduled || reopen.isEmpty,
               let lock = acquireLock(scheduled: scheduled) else { return }
+        let policy = retention
+        guard matchesRetention(policy) else {
+            notice = Notice(message: "The setting for previous versions changed. Review the updates again.", warning: true)
+            return
+        }
         refreshJournal()
         let requested = pending
         let plans = targets.map { item in
@@ -616,7 +705,6 @@ struct BatchResult {
         queue = Set(targets.map(\.id))
         batchSize = queue.count
         step = "Preparing"
-        let archive = keepPrevious
         autoInProgress = scheduled && queue.isDisjoint(with: requested)
         worker = Task {
             var completed = 0, failed = 0, omitted = 0
@@ -627,9 +715,11 @@ struct BatchResult {
                 notice = report.notice
                 finishWorker(schedule: continueAutomatic && automatic && !Task.isCancelled && recovery.isEmpty)
             }
-            await UpdateBatch.run(plans, lock: lock, keepPrevious: archive, approve: { [self] plan in
+            await UpdateBatch.run(plans, lock: lock, policy: policy, access: { [self] allowed in
+                recordReplacement(allowed: allowed)
+            }, approve: { [self] plan in
                 let item = plan.item
-                guard !quitting, !stopping, items.contains(item), recovery[item.id] == nil,
+                guard !quitting, !stopping, matchesRetention(policy), items.contains(item), recovery[item.id] == nil,
                       !isSkipped(item), item.canInstall, plan.reopen != nil || !item.app.isRunning else { return false }
                 return !scheduled || (isFresh(item) && item.permitsAuto &&
                     (requested.contains(item.id) || (automatic && !excluded.contains(item.id))))
@@ -692,6 +782,7 @@ struct BatchResult {
             defer { withExtendedLifetime(lock) {}; finishWorker() }
             do {
                 let copy = try await Installer.restore(saved) { [weak self] status in await self?.progress(status) }
+                recordReplacement(allowed: true)
                 let message = "Restored \(saved.name) \(saved.label)"
                 record(item, [message, copy.note].compactMap { $0 }.joined(separator: " · "), success: true)
                 versions.removeAll { $0.id == saved.id }
@@ -703,6 +794,7 @@ struct BatchResult {
                 notice = Notice(message: "Review \(saved.name)’s recovery copy.", warning: true, history: true)
             } catch {
                 skipped[saved.path] = previousSkip
+                if error is ReplacementDenied { recordReplacement(allowed: false) }
                 if error is CancellationError {
                     notice = Notice(message: "Restore cancelled.")
                 } else {
@@ -732,6 +824,8 @@ struct BatchResult {
         guard prefs !== UserDefaults.standard || lock != nil else { return }
         defer { withExtendedLifetime(lock) {} }
         history = []
+        lastReplacement = nil
+        ReplacementResult.clear(in: prefs)
         prefs.removeObject(forKey: "events")
     }
 

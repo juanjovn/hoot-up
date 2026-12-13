@@ -56,6 +56,8 @@ Keep the private key out of Git, build logs, and CI. Never sign an unreviewed ch
 - For catalog entries, provide the exact bundle ID, the official cask and tests for mismatched identity or artifacts. Keep the vendor’s update requirements intact. Unsupported downloads should get a clear handoff.
 - When testing the installer, use a disposable copy. Verify that only the matching image offers Eject on the first launch from Applications. Check Keep Mounted, a second launch and a launch directly from the image.
 - For UI changes, check the narrow window, keyboard navigation, Reduce Motion, and light and dark appearances. Use fictional data in screenshots.
+- For menu bar changes, test closing and reopening the window, minimizing it, hiding the app, removing the menu item and quitting during a batch. Keep a way back into the app whenever it is running.
+- For storage changes, cover filtered and bulk deletion, a new copy arriving after confirmation, an altered archive, interrupted cleanup and settings shared with the CLI. Verify the legacy off setting still means Trash.
 - For Hoot-Up updates, use a throwaway bundle ID, isolated Applications and support folders, and a disposable key. Test a successful relaunch, an intentional immediate Quit, a modified DMG, cancellation, and exits both before and after the first window appears.
 
 ## Pull requests

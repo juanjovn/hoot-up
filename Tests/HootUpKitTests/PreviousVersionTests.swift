@@ -152,3 +152,106 @@ private struct ArchiveFixture {
     }
     #expect(throws: HootUpKit.Issue.self) { try saved.verifyPair(app("9"), current: app("11")) }
 }
+
+@Test func deleteOnlyTheConfirmedVersionsAndNeverRecoveryFolders() throws {
+    let f = try ArchiveFixture()
+    defer { f.cleanup() }
+    let first = try f.insert("One", age: 10)
+    let second = try f.insert("Two", age: 5)
+    let extra = f.directory(first).appendingPathComponent("keep.txt")
+    try Data("keep".utf8).write(to: extra)
+    let recovery = try f.store.backups().appendingPathComponent(first.id.uuidString)
+    try f.files.createDirectory(at: recovery, withIntermediateDirectories: false)
+    let rescued = recovery.appendingPathComponent("Previous.zip")
+    try Data("rescue".utf8).write(to: rescued)
+    let single = try f.store.delete([first], now: f.now)
+    #expect(single.removed == [first])
+    #expect(single.remaining == [second])
+    #expect(try Data(contentsOf: extra) == Data("keep".utf8))
+    let third = try f.insert("Three", age: 2)
+    let confirmed = f.store.list(now: f.now)
+    let arrivedLater = try f.insert("Two")
+    let bulk = try f.store.delete(confirmed, now: f.now)
+    #expect(bulk.removed == [third, second])
+    #expect(bulk.remaining == [arrivedLater])
+    #expect(try Data(contentsOf: rescued) == Data("rescue".utf8))
+    #expect(!f.files.fileExists(atPath: f.directory(third).path))
+    #expect(!f.files.fileExists(atPath: f.directory(second).path))
+}
+
+@Test func deletionRefusesChangedOrLinkedPayloadsAndReportsPartialSuccess() throws {
+    let f = try ArchiveFixture()
+    defer { f.cleanup() }
+    let edited = try f.insert("Edited")
+    let linked = try f.insert("Linked")
+    let other = try f.insert("Untouched")
+    let valid = try f.insert("Valid")
+    let editedFile = VersionStore.archive(in: f.directory(edited))
+    let linkedFile = VersionStore.archive(in: f.directory(linked))
+    let target = VersionStore.archive(in: f.directory(other))
+    try Data("Edited payload".utf8).write(to: editedFile)
+    try f.files.removeItem(at: linkedFile)
+    try f.files.createSymbolicLink(at: linkedFile, withDestinationURL: target)
+    let result = try f.store.delete([edited, valid, linked], now: f.now)
+    #expect(result.removed == [valid])
+    #expect(try Data(contentsOf: target) == Data("Sample payload".utf8))
+    #expect(try Data(contentsOf: editedFile) == Data("Edited payload".utf8))
+    #expect(try f.files.destinationOfSymbolicLink(atPath: linkedFile.path) == target.path)
+    _ = try f.insert("Edited", age: -1)
+    _ = f.store.list(now: f.now.addingTimeInterval(2), prune: true)
+    #expect(try Data(contentsOf: editedFile) == Data("Edited payload".utf8))
+    _ = f.store.list(now: edited.expires.addingTimeInterval(2), prune: true)
+    #expect(try Data(contentsOf: editedFile) == Data("Edited payload".utf8))
+}
+
+@Test func cleaningVersionsHonorsTheSharedUpdateLock() throws {
+    let f = try ArchiveFixture()
+    defer { f.cleanup() }
+    let item = try f.insert()
+    let lock = try UpdateLock(store: f.store)
+    defer { withExtendedLifetime(lock) {} }
+    #expect(throws: HootUpKit.Issue.self) { try f.store.delete([item], now: f.now) }
+    #expect(f.store.list(now: f.now) == [item])
+}
+
+@Test func discardRequiresVerifiedCopiesAndNeverEmptiesTheRecoveryFolder() throws {
+    let f = try ArchiveFixture()
+    defer { f.cleanup() }
+    let folder = try f.store.backups().appendingPathComponent(UUID().uuidString)
+    let displaced = folder.appendingPathComponent("Sample.app")
+    let other = folder.appendingPathComponent("keep.txt")
+    try f.files.createDirectory(at: displaced, withIntermediateDirectories: true)
+    try Data("keep".utf8).write(to: other)
+    var trashed = false
+    #expect(throws: RecoveryRequired.self) {
+        try Installer.retire(displaced, save: nil, discard: true, confirm: {
+            throw HootUpKit.Issue("The app changed")
+        }, trash: { _ in trashed = true })
+    }
+    #expect(!trashed && f.files.fileExists(atPath: displaced.path))
+    let fallback = try Installer.retire(displaced, save: { throw CancellationError() },
+                                       discard: true, confirm: {}, trash: { _ in trashed = true })
+    #expect(fallback == .archiveUnavailable && trashed)
+    #expect(f.files.fileExists(atPath: displaced.path))
+    trashed = false
+    let result = try Installer.retire(displaced, save: nil, discard: true, confirm: {}, trash: { _ in trashed = true })
+    #expect(result == .discarded && !trashed)
+    #expect(!f.files.fileExists(atPath: displaced.path))
+    #expect(try Data(contentsOf: other) == Data("keep".utf8))
+}
+
+@Test func incompleteCleanupNeverPromisesARecoverableApp() throws {
+    let f = try ArchiveFixture()
+    defer { f.cleanup() }
+    let folder = try f.store.backups().appendingPathComponent(UUID().uuidString)
+    let app = folder.appendingPathComponent("Example.app")
+    try f.files.createDirectory(at: app, withIntermediateDirectories: true)
+    let result = try Installer.retire(app, save: nil, confirm: {
+        guard f.files.fileExists(atPath: app.path) else { throw HootUpKit.Issue("Missing") }
+    }, trash: { url in
+        try f.files.removeItem(at: url)
+        throw HootUpKit.Issue("Interrupted")
+    })
+    #expect(result == .cleanupIncomplete(folder.lastPathComponent))
+    #expect(Installation(previous: result, reopenWarning: nil).needsAttention)
+}

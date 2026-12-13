@@ -1,4 +1,5 @@
 import AppKit
+import HootUpKit
 import SwiftUI
 
 @MainActor
@@ -16,19 +17,23 @@ enum AppLocation {
 
 struct Welcome: View {
     @Environment(\.dismiss) private var dismiss
-    let onContinue: () -> Void
+    @Environment(\.scenePhase) private var phase
+    @State private var cli = WelcomeCLI()
+    @State private var inverted = false
+    var commandLink: () -> CommandLink? = { .current }
+    let onContinue: (Notice?) -> Void
 
     var body: some View {
         VStack(spacing: 0) {
-            Image(nsImage: NSApp.applicationIconImage)
-                .resizable().interpolation(.high).frame(width: 92, height: 92)
-                .accessibilityHidden(true)
             if AppLocation.isTransient {
+                Image(nsImage: NSApp.applicationIconImage)
+                    .resizable().interpolation(.high).frame(width: 80, height: 80)
+                    .accessibilityHidden(true).padding(.top, 18)
                 Text("Move Hoot-Up to Applications")
                     .font(.system(size: 22, weight: .bold, design: .rounded)).padding(.top, 6)
                 Text("Quit this copy, drag Hoot-Up from the disk image or Downloads into Applications, then open it from there.")
                     .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
-                    .foregroundStyle(.secondary).padding(.vertical, 18)
+                    .foregroundStyle(.secondary).padding(18)
                 HStack {
                     Button("Show Applications") {
                         NSWorkspace.shared.open(URL(fileURLWithPath: "/Applications", isDirectory: true))
@@ -36,42 +41,52 @@ struct Welcome: View {
                     Button("Quit Hoot-Up") { dismiss() }.prominentGlass()
                 }.controlSize(.large).buttonBorderShape(.capsule)
             } else {
-                Text("Welcome to Hoot-Up")
-                    .font(.system(size: 25, weight: .bold, design: .rounded)).padding(.top, 6)
-                Text("Check for updates without special permissions.")
-                    .foregroundStyle(.secondary).padding(.top, 5)
+                ZStack(alignment: .leading) {
+                    Sky(checking: false, inverted: $inverted, layout: .welcome)
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Welcome to Hoot-Up")
+                            .font(.system(size: 25, weight: .bold, design: .rounded)).accessibilityAddTraits(.isHeader)
+                        Text("Check your apps without special permissions.")
+                            .foregroundStyle(.primary.opacity(0.78))
+                    }.padding(.leading, 24)
+                }.frame(height: 114)
 
                 VStack(alignment: .leading, spacing: 16) {
-                    intro("magnifyingglass", "How checks work",
-                          "Every six hours, Hoot-Up checks publishers and Homebrew, and sends App Store IDs to Apple. It checks Google for Chrome, Xcode Releases for Xcode and GitHub for Hoot-Up.")
-                    intro("lock.shield.fill", "Installing updates is optional",
-                          "App Management allows updates and deletions. Hoot-Up uses it for verified replacements. You can set it up later in Settings.")
-                    intro("hand.raised.fill", "You choose what changes",
-                          "Auto-update is off by default. Checking for updates won’t install anything.")
+                    intro("magnifyingglass", .hootIndigo, "How checks work",
+                          "Every six hours, Hoot-Up checks publishers and Homebrew and sends App Store IDs to Apple. It checks Google for Chrome, Xcode Releases for Xcode and GitHub for Hoot-Up.")
+                    intro("lock.shield.fill", .teal, "You choose what changes",
+                          "Auto-update starts off. App Management lets Hoot-Up replace or delete apps. Set it up now or later in Settings.")
+                    WelcomeCommandRow(cli: $cli)
+                        .onChange(of: phase, initial: true) { _, new in
+                            if new == .active || cli.state == nil { cli.refresh(commandLink()) }
+                        }
                 }
-                .padding(.vertical, 22)
+                .padding(.horizontal, 22).padding(.top, 8).padding(.bottom, 20)
                 HStack(spacing: 12) {
                     if AppLocation.canConfigure {
                         Button("Set Up & Check…") {
-                            onContinue()
-                            dismiss()
+                            start()
                             AccessGuide.show()
                         }.help("Start checking and open App Management")
                     }
-                    Button("Check for Updates") { onContinue(); dismiss() }
+                    Button("Check for Updates") { start() }
                         .prominentGlass().keyboardShortcut(.defaultAction)
                 }.controlSize(.large).buttonBorderShape(.capsule)
                 Button("Quit Hoot-Up") { dismiss() }.buttonStyle(.link).padding(.top, 12)
             }
         }
-        .padding(24).frame(width: 442)
-        .background(LinearGradient(colors: [.indigo.opacity(0.20), .clear], startPoint: .top, endPoint: .center))
+        .padding(.bottom, 20).frame(width: 472)
+        .background(Color(nsColor: .windowBackgroundColor))
     }
 
-    private func intro(_ symbol: String, _ title: String, _ text: String) -> some View {
-        HStack(alignment: .top, spacing: 13) {
-            Image(systemName: symbol).font(.system(size: 19)).foregroundStyle(.indigo)
-                .frame(width: 26, height: 24).accessibilityHidden(true)
+    private func start() {
+        onContinue(cli.finish(using: commandLink()))
+        dismiss()
+    }
+
+    private func intro(_ symbol: String, _ tint: Color, _ title: String, _ text: String) -> some View {
+        HStack(alignment: .top, spacing: 12) {
+            SettingsIcon(symbol: symbol, tint: tint)
             VStack(alignment: .leading, spacing: 4) {
                 Text(title).font(.headline)
                 Text(text).fixedSize(horizontal: false, vertical: true).foregroundStyle(.secondary)

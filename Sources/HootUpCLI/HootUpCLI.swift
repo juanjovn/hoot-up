@@ -77,17 +77,18 @@ import HootUpKit
         case .update:
             let plans = prepare(items, checked: checked)
             if !command.dryRun && !plans.isEmpty {
-                if !command.yes { try await confirm(plans) }
+                let policy = preferences.previousVersions
+                if !command.yes { try await confirm(plans, policy: policy) }
                 try Task.checkCancellation()
-                try await install(plans)
+                try await install(plans, policy: policy)
             }
         default: break
         }
-        return finish()
+        return finish(policy: preferences.previousVersions)
     }
 
-    private func finish() -> Int32 {
-        let report = Report(command, rows)
+    private func finish(policy: PreviousVersionPolicy? = nil) -> Int32 {
+        let report = Report(command, rows, policy: policy)
         report.printResult(command)
         if Task.isCancelled { return 130 }
         return Self.exitCode(command, rows: rows)
@@ -140,7 +141,7 @@ import HootUpKit
         return plans
     }
 
-    private func confirm(_ plans: [InstallPlan]) async throws {
+    private func confirm(_ plans: [InstallPlan], policy: PreviousVersionPolicy) async throws {
         guard isatty(STDIN_FILENO) != 0, isatty(STDERR_FILENO) != 0 else {
             throw Usage("Confirmation requires a terminal. Use --dry-run to preview or --yes for eligible closed apps.")
         }
@@ -156,6 +157,7 @@ import HootUpKit
             Terminal.diagnostic("Save your work first. Selected open apps will be asked to quit after verification.")
             Terminal.diagnostic("Hoot-Up reopens them without forcing a quit. Unsaved windows may not return.")
         }
+        Terminal.diagnostic(policy.explanation)
         let prompt = reopening ? "Quit, update and reopen selected apps?" : "Install selected updates?"
         FileHandle.standardError.write(Data((prompt + " [y/N] ").utf8))
         var descriptor = pollfd(fd: STDIN_FILENO, events: Int16(POLLIN), revents: 0)
@@ -165,15 +167,14 @@ import HootUpKit
               answer == "y" || answer == "yes" else { throw CancellationError() }
     }
 
-    private func install(_ plans: [InstallPlan]) async throws {
+    private func install(_ plans: [InstallPlan], policy: PreviousVersionPolicy) async throws {
         let lock = try UpdateLock.acquire()
         defer { prefs.synchronize(); withExtendedLifetime(lock) {} }
-        let keep = UpdatePreferences(prefs).keepPrevious
         let json = command.json
-        await UpdateBatch.run(plans, lock: lock, keepPrevious: keep, jobs: command.jobs, approve: { [self] plan in
+        await UpdateBatch.run(plans, lock: lock, policy: policy, jobs: command.jobs, approve: { [self] plan in
             let options = UpdatePreferences(prefs)
             let item = plan.item
-            guard !Task.isCancelled, options.recovery[item.id] == nil, !options.isSkipped(item),
+            guard !Task.isCancelled, options.previousVersions == policy, options.recovery[item.id] == nil, !options.isSkipped(item),
                   item.canInstall, plan.reopen != nil || !item.app.isRunning else { return false }
             return !command.unattended || (item.permitsAuto && !options.excluded.contains(item.id) &&
                                            Finding.isFreshForScheduling(plan.checked))

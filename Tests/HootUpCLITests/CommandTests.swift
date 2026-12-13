@@ -134,3 +134,13 @@ private func withDefaults(_ body: (UserDefaults) throws -> Void) rethrows {
         #expect(!Terminal.message(URLError(.timedOut, userInfo: [NSURLErrorFailingURLStringErrorKey: "private"])).contains("private"))
     }
 }
+
+@Test func updateReportsExposeThePlannedPolicyWithoutChangingCheckOutput() throws {
+    let command = try Command(["update", "--all", "--dry-run", "--json"])
+    let report = Report(command, [], policy: .discard)
+    let encoded = try JSONEncoder().encode(report)
+    let json = try #require(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
+    #expect(json["previousVersionPolicy"] as? String == "discard")
+    let check = try Command(["check", "--json"])
+    #expect(Report(check, [], policy: .discard).previousVersionPolicy == nil)
+}

@@ -5,6 +5,7 @@ import Foundation
 /// overwrite a user's command, or follow redirected .local or bin directories.
 public struct CommandLink: Sendable {
     public enum State: Equatable { case absent, installed, conflict, unavailable }
+    public static let checkCommand = "~/.local/bin/hoot-up check"
 
     private let home: URL
     private let executable: URL

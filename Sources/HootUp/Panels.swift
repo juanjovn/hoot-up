@@ -1,104 +1,5 @@
 import SwiftUI
-import ServiceManagement
 import HootUpKit
-
-struct Preferences: View {
-    @Bindable var model: Library
-    @Environment(\.dismiss) var dismiss
-    @AppStorage("showMenu") var showMenu = true
-    @AppStorage("includeXcodePreviews") private var includeXcodePreviews = false
-    @State private var login = SMAppService.mainApp.status == .enabled
-    @State private var problem: String?
-    var body: some View {
-        VStack(spacing: 0) {
-            HStack {
-                Text("Settings").font(.title2.bold())
-                Spacer()
-                Button("Done") { dismiss() }.keyboardShortcut(.defaultAction)
-            }.padding(.horizontal, 22).padding(.top, 20)
-            Form {
-                HootUpdateSettings(model: model)
-                Section {
-                    Picker("Check for updates", selection: $model.hours) {
-                        Text("Hourly").tag(1)
-                        Text("Every 6 hours").tag(6)
-                        Text("Daily").tag(24)
-                        Text("At launch only").tag(0)
-                    }
-                    Toggle("Show in menu bar", isOn: $showMenu)
-                    Toggle("Open at login", isOn: Binding(get: { login }, set: { changeLogin($0) }))
-                        .disabled(!AppLocation.canConfigure)
-                    if let problem { Text(problem).font(.callout).foregroundStyle(.secondary) }
-                } footer: {
-                    Text("Keep Hoot-Up running for scheduled checks. Closing the window keeps the menu bar available when enabled.")
-                }
-                Section("App Management") {
-                    Text(AppLocation.canConfigure
-                         ? "macOS may require permission to replace apps. You can check for updates without it."
-                         : "Open Hoot-Up.app from Applications to set up App Management or Open at Login.")
-                        .fixedSize(horizontal: false, vertical: true).foregroundStyle(.secondary)
-                    Button("Open App Management…") {
-                        dismiss()
-                        AccessGuide.show()
-                    }.disabled(!AppLocation.canConfigure)
-                }
-                Section("Automatic updates") {
-                    Text(model.automatic ? "Automatic updates are on" : "Automatic updates are off").font(.headline)
-                    Text("Use the switch in the main window to update eligible apps after they close. Major versions, phased releases and apps excluded with the ••• menu stay manual.")
-                        .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                    if !model.excluded.isEmpty {
-                        Button("Reset \(model.excluded.count) Exclusions") { model.excluded.removeAll() }
-                    }
-                    if !model.skipped.isEmpty {
-                        Button("Unskip All Versions") { model.skipped.removeAll() }.disabled(model.restoring)
-                    }
-                }
-                Section("Previous versions") {
-                    Toggle("Keep the last version for 7 days", isOn: $model.keepPrevious)
-                        .disabled(model.updatingApps)
-                    Text(model.keepPrevious
-                         ? "Hoot-Up saves one compressed copy of each other app it updates. Restore it from History. If saving fails, the old copy goes to Trash."
-                         : "Future updates move the previous app to Trash. Existing archives will expire on schedule.")
-                        .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                    if !model.versions.isEmpty {
-                        let size = model.versions.reduce(Int64.zero) { $0 + $1.size }
-                        Button("View in History · \(ByteCountFormatter.string(fromByteCount: size, countStyle: .file))") {
-                            model.query = ""
-                            model.page = .history
-                            dismiss()
-                        }
-                    }
-                }
-                Section("Xcode") {
-                    Toggle("Include betas and release candidates", isOn: $includeXcodePreviews)
-                    Text("Check Xcode Releases for compatible builds. Choose Get Xcode to use Xcodes or download from Apple.")
-                        .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                    Link("Open Apple Developer Downloads", destination: XcodeCatalog.downloads)
-                }
-                CommandLineSettings()
-                Section("Other sources") {
-                    Text("For App Store apps, open App Store → Settings and turn on Automatic Updates. Setapp handles its own library.")
-                        .fixedSize(horizontal: false, vertical: true)
-                    Button("Open App Store") { NSWorkspace.shared.open(URL(string: "macappstore://showUpdatesPage")!) }
-                }
-                Section("Privacy") {
-                    Text("Checks contact publishers, Apple for App Store IDs and Homebrew for catalog entries. Hoot-Up checks Google’s Mac rollout for Chrome and Xcode Releases for Xcode when installed. Official builds fetch Hoot-Up’s signed release list from GitHub. History and saved versions stay on this Mac.")
-                        .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                }
-            }.formStyle(.grouped)
-        }
-        .frame(width: 455, height: 525)
-    }
-
-    private func changeLogin(_ on: Bool) {
-        do {
-            if on { try SMAppService.mainApp.register() }
-            else { try SMAppService.mainApp.unregister() }
-            problem = SMAppService.mainApp.status == .requiresApproval ? "Allow Hoot-Up in System Settings → Login Items." : nil
-        } catch { problem = error.localizedDescription }
-        login = SMAppService.mainApp.status == .enabled
-    }
-}
 
 struct Review: View {
     var model: Library
@@ -132,9 +33,7 @@ struct Review: View {
         let duplicates = duplicateNames
         VStack(alignment: .leading, spacing: 14) {
             Text("Review updates").font(.title.bold())
-            Text(model.keepPrevious
-                 ? "Hoot-Up keeps one previous version per app for 7 days in History, with Trash as a fallback."
-                 : "Hoot-Up moves the previous version of each app to Trash.")
+            Text(model.retention.explanation)
                 .fixedSize(horizontal: false, vertical: true).foregroundStyle(.secondary)
             if !model.reviewReopen.isEmpty {
                 Label(willReopen
