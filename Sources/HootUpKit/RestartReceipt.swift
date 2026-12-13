@@ -12,6 +12,7 @@ struct RestartReceipt {
     private var response: URL { directory.appendingPathComponent("restart-ready") }
     private var confirmation: URL { directory.appendingPathComponent("restart-confirmed") }
     private var consumed: URL { directory.appendingPathComponent("restart-finished") }
+    private var quit: URL { directory.appendingPathComponent("restart-quit") }
     var arguments: [String] { ["--hoot-relaunched", id.uuidString] }
 
     private init(directory: URL, build: String, id: UUID) throws {
@@ -56,7 +57,18 @@ struct RestartReceipt {
 
     func finished(_ pid: pid_t) -> Bool { matches(consumed, "\(build)-\(pid)") }
 
-    static func acknowledge(_ arguments: [String], build: String, pid: pid_t) -> Self? {
+    func quitNormally(_ pid: pid_t) -> Bool {
+        received(from: pid) && matches(quit, "\(build)-\(pid)")
+    }
+
+    // A slow system assessment can outlast the app's bounded startup wait.
+    // Only applicationWillTerminate records a deliberate exit after launch.
+    static func recordQuit(_ arguments: [String], build: String, pid: pid_t) {
+        guard let receipt = requested(arguments, build: build), receipt.received(from: pid) else { return }
+        try? Data("\(build)-\(pid)".utf8).write(to: receipt.quit, options: .withoutOverwriting)
+    }
+
+    private static func requested(_ arguments: [String], build: String) -> Self? {
         guard arguments.count == 2, arguments[0] == "--hoot-relaunched", let id = UUID(uuidString: arguments[1]) else {
             return nil
         }
@@ -64,6 +76,11 @@ struct RestartReceipt {
             .appendingPathComponent("Hoot-Up-" + id.uuidString)
         guard let receipt = try? Self(directory: directory, build: build, id: id),
               receipt.matches(receipt.request, build) else { return nil }
+        return receipt
+    }
+
+    static func acknowledge(_ arguments: [String], build: String, pid: pid_t) -> Self? {
+        guard let receipt = requested(arguments, build: build) else { return nil }
         do {
             try Data("\(build)-\(pid)".utf8).write(to: receipt.response, options: .withoutOverwriting)
             return receipt
@@ -76,6 +93,11 @@ extension HootRelease {
 
     public static var restarting: Bool {
         enabled && ["--hoot-relaunched", "--hoot-update-interrupted"].contains(CommandLine.arguments.dropFirst().first ?? "")
+    }
+
+    public static func recordNormalQuit() {
+        guard restarting, let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String else { return }
+        RestartReceipt.recordQuit(Array(CommandLine.arguments.dropFirst()), build: build, pid: getpid())
     }
 
     public static func acknowledgeRestart() async -> Restart? {

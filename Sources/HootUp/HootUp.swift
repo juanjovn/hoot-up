@@ -21,6 +21,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return .terminateCancel
     }
 
+    func applicationWillTerminate(_ notification: Notification) {
+        HootRelease.recordNormalQuit()
+    }
+
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
         UserDefaults.standard.object(forKey: "showMenu") as? Bool == false
     }

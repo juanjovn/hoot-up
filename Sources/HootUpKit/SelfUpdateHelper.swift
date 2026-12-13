@@ -126,8 +126,10 @@ import Foundation
         }
 
         var launchedApp: NSRunningApplication?
+        var restart: RestartReceipt?
         do {
             let receipt = try RestartReceipt(directory: scratch, build: new.app.build)
+            restart = receipt
             let launched = try await launch(target, arguments: receipt.arguments)
             launchedApp = launched
             let pid = launched.processIdentifier
@@ -160,6 +162,9 @@ import Foundation
         } catch {
             // A failed launch may leave a valid running process. Never replace it.
         }
+        // A normal Quit while verification was delayed must never reopen the
+        // old app. Keep its recovery copy if completion was not confirmed.
+        if let pid = launchedApp?.processIdentifier, restart?.quitNormally(pid) == true { return }
         guard canRestore(launchedPID: launchedApp?.processIdentifier, running: running(target)) else {
             warn("Hoot-Up is open, but the restart couldn’t be confirmed. The previous copy is in Backups/\(backup.deletingLastPathComponent().lastPathComponent).")
             return
@@ -167,6 +172,7 @@ import Foundation
         do {
             try new.confirm(at: target)
             try old.confirm(at: backup)
+            if let pid = launchedApp?.processIdentifier, restart?.quitNormally(pid) == true { return }
             guard canRestore(launchedPID: launchedApp?.processIdentifier, running: running(target)) else {
                 throw SelfUpdateBundle.unsafe
             }

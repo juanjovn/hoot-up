@@ -133,6 +133,22 @@ private struct SignedFixture {
     #expect(throws: HootUpKit.Issue.self) { try RestartReceipt(directory: nested, build: "8") }
 }
 
+@Test func slowVerificationHonorsAnExplicitQuitOnlyFromTheAcknowledgedLaunch() throws {
+    let directory = try Installer.temporaryFolder()
+    defer { Installer.cleanup(directory) }
+    let receipt = try RestartReceipt(directory: directory, build: "8")
+    RestartReceipt.recordQuit(receipt.arguments, build: "8", pid: 123)
+    _ = try #require(RestartReceipt.acknowledge(receipt.arguments, build: "8", pid: 123))
+    #expect(!receipt.quitNormally(123))
+    RestartReceipt.recordQuit(receipt.arguments, build: "7", pid: 123)
+    RestartReceipt.recordQuit(receipt.arguments, build: "8", pid: 124)
+    #expect(!receipt.quitNormally(124))
+    #expect(!receipt.quitNormally(123))
+    RestartReceipt.recordQuit(receipt.arguments, build: "8", pid: 123)
+    #expect(receipt.quitNormally(123))
+    #expect(!receipt.quitNormally(124))
+}
+
 @Test func missingAppKitSnapshotCannotAuthorizeRestoringOverALiveProcess() {
     #expect(!SelfUpdateHelper.canRestore(launchedPID: getpid(), running: false))
     #expect(!SelfUpdateHelper.canRestore(launchedPID: nil, running: true))
