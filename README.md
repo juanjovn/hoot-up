@@ -9,14 +9,14 @@
 <p align="center">Find updates for your Mac apps. Install them now or when you quit each app.</p>
 
 <p align="center">
-  <a href="https://github.com/juanjovn/hoot-up/releases/download/v1.0-build.5/Hoot-Up-1.0-build.5.dmg"><img src="Assets/Readme/Download.svg" width="292" height="58" alt="Download Hoot-Up for Mac (.dmg)"></a>
+  <a href="https://github.com/juanjovn/hoot-up/releases/download/v1.0-build.6/Hoot-Up-1.0-build.6.dmg"><img src="Assets/Readme/Download.svg" width="292" height="58" alt="Download Hoot-Up for Mac (.dmg)"></a>
 </p>
 <p align="center">
   <strong>Free · 1.0 preview</strong><br>
   macOS 15 Sequoia or later · Apple silicon and Intel<br>
   <a href="#install-hoot-up"><strong>How to install</strong></a> ·
-  <a href="https://github.com/juanjovn/hoot-up/releases/tag/v1.0-build.5">Release notes</a> ·
-  <a href="https://github.com/juanjovn/hoot-up/releases/download/v1.0-build.5/Hoot-Up-1.0-build.5.dmg.sha256">SHA-256</a> ·
+  <a href="https://github.com/juanjovn/hoot-up/releases/tag/v1.0-build.6">Release notes</a> ·
+  <a href="https://github.com/juanjovn/hoot-up/releases/download/v1.0-build.6/Hoot-Up-1.0-build.6.dmg.sha256">SHA-256</a> ·
   <a href="CONTRIBUTING.md#build-a-local-copy">Build from source</a>
 </p>
 
@@ -32,7 +32,7 @@
 
 ## Install Hoot-Up
 
-Use steps 2 and 3 only if macOS can’t verify Hoot-Up and you trust the [official download](https://github.com/juanjovn/hoot-up/releases/download/v1.0-build.5/Hoot-Up-1.0-build.5.dmg). **Stop if macOS reports damage or malware.**
+Use steps 2 and 3 only if macOS can’t verify Hoot-Up and you trust the [official download](https://github.com/juanjovn/hoot-up/releases/download/v1.0-build.6/Hoot-Up-1.0-build.6.dmg). **Stop if macOS reports damage or malware.**
 
 <p align="center">
   <img src="Assets/Readme/Install.png" width="232" alt="1. Open the DMG, drag Hoot-Up to Applications, then open it from there.">
@@ -124,7 +124,7 @@ Hoot-Up rechecks both apps before an atomic exchange on the same volume. By defa
 
 1. Quit the app. Open **History → Previous versions → Restore…**.
 2. Check the version and installation path. Restoring puts the newer copy in Trash and skips that release in Hoot-Up. Other updaters may still install it.
-3. If you want it back, choose **Unskip** in **All Apps**.
+3. To get that release again, use **Check Again** in **All Apps**, then choose **Unskip**.
 
 **Restore only changes the app.** It cannot reverse data migrations. Older builds can lack security fixes or fail to read newer data. Hoot-Up checks the archive digest, signatures and installed copy again. A changed installation can prevent a restore.
 
