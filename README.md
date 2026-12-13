@@ -9,14 +9,14 @@
 <p align="center">Find updates for your Mac apps. Install them now or when you quit each app.</p>
 
 <p align="center">
-  <a href="https://github.com/juanjovn/hoot-up/releases/download/v1.0-build.6/Hoot-Up-1.0-build.6.dmg"><img src="Assets/Readme/Download.svg" width="292" height="58" alt="Download Hoot-Up for Mac (.dmg)"></a>
+  <a href="https://github.com/juanjovn/hoot-up/releases/download/v1.0-build.7/Hoot-Up-1.0-build.7.dmg"><img src="Assets/Readme/Download.svg" width="292" height="58" alt="Download Hoot-Up for Mac (.dmg)"></a>
 </p>
 <p align="center">
   <strong>Free · 1.0 preview</strong><br>
   macOS 15 Sequoia or later · Apple silicon and Intel<br>
   <a href="#install-hoot-up"><strong>How to install</strong></a> ·
-  <a href="https://github.com/juanjovn/hoot-up/releases/tag/v1.0-build.6">Release notes</a> ·
-  <a href="https://github.com/juanjovn/hoot-up/releases/download/v1.0-build.6/Hoot-Up-1.0-build.6.dmg.sha256">SHA-256</a> ·
+  <a href="https://github.com/juanjovn/hoot-up/releases/tag/v1.0-build.7">Release notes</a> ·
+  <a href="https://github.com/juanjovn/hoot-up/releases/download/v1.0-build.7/Hoot-Up-1.0-build.7.dmg.sha256">SHA-256</a> ·
   <a href="CONTRIBUTING.md#build-a-local-copy">Build from source</a>
 </p>
 
@@ -32,7 +32,7 @@
 
 ## Install Hoot-Up
 
-Use steps 2 and 3 only if macOS can’t verify Hoot-Up and you trust the [official download](https://github.com/juanjovn/hoot-up/releases/download/v1.0-build.6/Hoot-Up-1.0-build.6.dmg). **Stop if macOS reports damage or malware.**
+Use steps 2 and 3 only if macOS can’t verify Hoot-Up and you trust the [official download](https://github.com/juanjovn/hoot-up/releases/download/v1.0-build.7/Hoot-Up-1.0-build.7.dmg). **Stop if macOS reports damage or malware.**
 
 <p align="center">
   <img src="Assets/Readme/Install.png" width="232" alt="1. Open the DMG, drag Hoot-Up to Applications, then open it from there.">
@@ -47,6 +47,14 @@ Use steps 2 and 3 only if macOS can’t verify Hoot-Up and you trust the [offici
 Choose **Eject** if prompted, then **Check for Updates**. Checking needs no special permissions. Use **Review Updates** to choose what to install.
 
 Hoot-Up checks at launch and every six hours while running. Change the schedule in Settings or press **⌘R**. Closing the window keeps the scheduler running if the menu bar owl is enabled. Quit Hoot-Up to stop all checks.
+
+### Update Hoot-Up
+
+**On build 6 or earlier?** Download the DMG above once, quit Hoot-Up, then replace the old copy in Applications. Your settings stay on your Mac.
+
+From **1.0 build 7**, official copies check for a new Hoot-Up alongside your other apps. You can also choose **Hoot-Up → Check for Hoot-Up Updates…**. When a release is available, review its notes and choose **Install & Relaunch**. Hoot-Up always waits for your click, even with Auto-update on.
+
+The app checks signatures on both the release information and the DMG before opening it. The new copy must start successfully before the previous copy is removed. If the new copy fails to launch, Hoot-Up tries to reopen the previous version. If macOS blocks the update, use the [manual installer](#install-hoot-up).
 
 ## Work without interruptions
 
@@ -83,7 +91,7 @@ Hoot-Up never runs that command, handles your Apple credentials, replaces a tool
 
 ## What Hoot-Up can check
 
-Hoot-Up looks in `/Applications`, `~/Applications`, and their Utilities and Setapp folders. It skips symbolic links and itself. It compares dotted numeric versions and keeps unknown results separate from confirmed current apps.
+Hoot-Up looks in `/Applications`, `~/Applications`, and their Utilities and Setapp folders. It skips symbolic links and [checks itself separately](#update-hoot-up). It compares dotted numeric versions and keeps unknown results separate from confirmed current apps.
 
 | Source | How updates work |
 | --- | --- |
@@ -112,13 +120,17 @@ Hoot-Up has no account, backend or analytics. Checking contacts the feed URLs su
 
 For stable Chrome, Hoot-Up requests Google’s public Mac rollout for Apple silicon or Intel. The comparison happens locally. The request omits your installed version and any device ID.
 
+Official builds check a signed release file on GitHub. GitHub sees the request and your network address. Hoot-Up compares the build numbers locally and sends no app inventory or Apple credentials to GitHub. Local builds leave self-updates off by default.
+
 Preferences, exclusions and attempt history stay in local defaults. Saved versions include a compressed copy of the previous app and local details used to verify a restore. Diagnostic output can include app names and versions. Review it before sharing.
 
 Hoot-Up never asks for Full Disk Access, Accessibility access or an Apple Account password. [App Management](https://support.apple.com/en-bw/guide/mac-help/mchl211c911f/mac) allows an app to update or delete other applications. Grant it only to software you trust. To revoke access, turn off Hoot-Up in **System Settings → Privacy & Security → App Management**.
 
 ## Installation and recovery
 
-Only closed, user-owned apps in the two top-level Applications folders are eligible. Hoot-Up runs without a privileged helper. It checks the archive before extraction, then verifies the bundle ID, versions, architecture, Developer ID, team and original [designated requirement](https://developer.apple.com/documentation/technotes/tn3127-inside-code-signing-requirements). It checks the staged signature and runs the macOS execution assessment.
+Hoot-Up updates itself with a short-lived helper that runs as your user. Its [release signature](SECURITY.md#hoot-up-releases) is separate from Apple notarization. Hoot-Up keeps a temporary recovery copy during relaunch. Its own updates stay out of batches and the seven-day restore list.
+
+For other apps, only closed, user-owned copies in the two top-level Applications folders are eligible. Hoot-Up checks the archive before extraction, then verifies the bundle ID, versions, architecture, Developer ID, team and original [designated requirement](https://developer.apple.com/documentation/technotes/tn3127-inside-code-signing-requirements). It checks the staged signature and runs the macOS execution assessment.
 
 Hoot-Up rechecks both apps before an atomic exchange on the same volume. By default it keeps **one previous version per app for seven days**. It checks the compressed copy by unpacking and verifying it before removing the old bundle. This keeps loose app copies out of Trash and search. Only apps Hoot-Up replaces get an archive.
 
