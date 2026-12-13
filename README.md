@@ -14,13 +14,14 @@
 <p align="center">
   <strong>Free · 1.0 preview</strong><br>
   macOS 15 Sequoia or later · Apple silicon and Intel<br>
+  <a href="#install-hoot-up"><strong>How to install</strong></a> ·
   <a href="https://github.com/juanjovn/hoot-up/releases/tag/v1.0-build.5">Release notes</a> ·
   <a href="https://github.com/juanjovn/hoot-up/releases/download/v1.0-build.5/Hoot-Up-1.0-build.5.dmg.sha256">SHA-256</a> ·
   <a href="CONTRIBUTING.md#build-a-local-copy">Build from source</a>
 </p>
 
 > [!IMPORTANT]
-> This preview is ad hoc signed and hasn’t been notarized by Apple. macOS may block it. Keep Gatekeeper enabled and [build with Xcode](CONTRIBUTING.md#build-a-local-copy) or wait for a notarized release.
+> This preview uses an ad hoc signature and hasn’t been notarized by Apple. Keep Gatekeeper enabled. You can also [build with Xcode](CONTRIBUTING.md#build-a-local-copy) or wait for a notarized release.
 
 <p align="center">
   <picture>
@@ -29,11 +30,21 @@
   </picture>
 </p>
 
+## Install Hoot-Up
+
+Use steps 2 and 3 only if macOS can’t verify Hoot-Up and you trust the [official download](https://github.com/juanjovn/hoot-up/releases/download/v1.0-build.5/Hoot-Up-1.0-build.5.dmg). **Stop if macOS reports damage or malware.**
+
+<p align="center">
+  <img src="Assets/Readme/Install.png" width="232" alt="1. Open the DMG, drag Hoot-Up to Applications, then open it from there.">
+  <img src="Assets/Readme/Privacy.png" width="232" alt="2. If macOS can’t verify Hoot-Up, dismiss the alert and open System Settings → Privacy &amp; Security.">
+  <img src="Assets/Readme/OpenAnyway.png" width="232" alt="3. Scroll to Security, find Hoot-Up, choose Open Anyway and confirm when prompted.">
+</p>
+
+**Can’t find Open Anyway?** Try opening Hoot-Up from Applications, then dismiss the alert. Check **Privacy & Security → Security** within [about an hour](https://support.apple.com/en-gb/guide/mac-help/mh40617/mac). Click **Open** first if shown.
+
 ## Get started
 
-1. **[Download the DMG](https://github.com/juanjovn/hoot-up/releases/download/v1.0-build.5/Hoot-Up-1.0-build.5.dmg)** and open it. Drag the owl into **Applications**.
-2. **Open Hoot-Up from Applications.** If the matching installer is still mounted, choose **Eject** to close it. The download stays on your Mac.
-3. **Choose Check for Updates.** Checking needs no special permissions. Use **Review Updates** to choose what to install.
+Choose **Eject** if prompted, then **Check for Updates**. Checking needs no special permissions. Use **Review Updates** to choose what to install.
 
 Hoot-Up checks at launch and every six hours while running. Change the schedule in Settings or press **⌘R**. Closing the window keeps the scheduler running if the menu bar owl is enabled. Quit Hoot-Up to stop all checks.
 
