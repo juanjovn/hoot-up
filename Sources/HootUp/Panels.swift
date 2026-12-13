@@ -54,7 +54,7 @@ struct Preferences: View {
                 }
                 Section("Xcode") {
                     Toggle("Include betas and release candidates", isOn: $includeXcodePreviews)
-                    Text("Check Xcode Releases for builds compatible with this Mac. Download Xcode from Apple and keep your other versions installed.")
+                    Text("Check Xcode Releases for compatible builds. Choose Get Xcode to use Xcodes or download from Apple.")
                         .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     Link("Open Apple Developer Downloads", destination: XcodeCatalog.downloads)
                 }

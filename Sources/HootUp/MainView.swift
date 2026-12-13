@@ -170,6 +170,7 @@ struct AppRow: View {
     var model: Library
     @State private var hovered = false
     @State private var copied = false
+    @State private var showingXcode = false
     private var app: LocalApp { item.app }
     private var excluded: Bool { model.excluded.contains(item.id) }
     private var open: Bool { model.isOpen(item) }
@@ -277,6 +278,12 @@ struct AppRow: View {
             }
         } else if item.status == .current {
             Label("Current", systemImage: "checkmark").font(.callout).foregroundStyle(.secondary)
+        } else if app.source == .xcode, let choices = item.release?.xcodeOptions, let primary = choices.first {
+            Button("Get Xcode…") { showingXcode = true }
+                .help("Get Xcode \(primary.label) from Apple or use Xcodes")
+                .popover(isPresented: $showingXcode) {
+                    XcodeActions(primary: primary, stable: choices.dropFirst().first)
+                }
         } else if app.source == .xcode {
             Link("Apple ↗", destination: XcodeCatalog.downloads)
                 .help("Find Xcode on Apple Developer Downloads")

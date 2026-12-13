@@ -78,3 +78,70 @@ private func check(_ apps: [LocalApp], previews: Bool = false) throws -> [Findin
         try XcodeCatalog.check(catalog, apps: apps, previews: true, system: Version("14")!)
     }
 }
+
+private func choice(_ name: String, _ build: String, _ track: [String: Any], _ path: String,
+                    arch: String = "arm64") throws -> XcodeCatalog.Option {
+    let rows: [[String: Any]] = [[
+        "name":"Xcode", "requires":"15.0",
+        "version":["number":name, "build":build, "release":track],
+        "links":["download":["url":path]]
+    ]]
+    let data = try JSONSerialization.data(withJSONObject: rows)
+    let results = try XcodeCatalog.check(data, apps: [tool("16.3","A1")], previews: true,
+                                         system: Version("15.1")!, arch: arch)
+    return try #require(results.first?.release?.xcodeOptions.first)
+}
+
+@Test func xcodeOffersExactAppleArchiveAndVersionedCommand() throws {
+    let host = "https://download.developer.apple.com/Developer_Tools/"
+    let plain = try choice("17.0","A5",["release":true],host + "Xcode_17/Xcode_17.xip")
+    #expect(plain.archive?.absoluteString == "https://developer.apple.com/services-account/download?path=%2FDeveloper_Tools%2FXcode_17%2FXcode_17.xip")
+    #expect(plain.installCommand == "xcodes install --update 17.0")
+    #expect(plain.developerPage.absoluteString == "https://developer.apple.com/download/all/?q=Xcode%2017.0")
+    let beta = try choice("17.1","B1",["beta":1],host + "Xcode_17.1_beta/Xcode_17.1_beta.xip")
+    #expect(beta.archive != nil)
+    #expect(beta.installCommand == "xcodes install --update 17.1 Beta 1")
+    let rc = try choice("17.1","B3",["rc":2],host + "Xcode_17.1_Release_Candidate_2/Xcode_17.1_Release_Candidate_2_Universal.xip")
+    #expect(rc.archive != nil)
+    #expect(rc.installCommand == "xcodes install --update 17.1 Release Candidate 2")
+    let silicon = host + "Xcode_17.1/Xcode_17.1_Apple_silicon.xip"
+    #expect(try choice("17.1","B4",["release":true],silicon).archive != nil)
+    #expect(try choice("17.1","B4",["release":true],silicon, arch: "x86_64").archive == nil)
+}
+
+@Test func xcodeActionsKeepStableAndPreviewSeparate() throws {
+    let row = try #require(check([tool("16.3","A1")], previews: true).first)
+    let choices = try #require(row.release?.xcodeOptions)
+    #expect(choices.map(\.build) == ["B3","A5"])
+    #expect(choices.map(\.installCommand) == ["xcodes install --update 17.1 Release Candidate","xcodes install --update 17.0"])
+    #expect(choices.allSatisfy { $0.archive == nil })
+    #expect(!row.canInstall && !row.permitsAuto)
+    #expect(try check([tool("17.0","A5")], previews: true).first?.release?.xcodeOptions.count == 1)
+    #expect(try check([tool("16.3","A1")]).first?.release?.xcodeOptions.map(\.build) == ["A5"])
+}
+
+@Test func sideBySidePreviewDoesNotHideAStableUpdate() throws {
+    let old = tool("16.3","A1")
+    let currentRC = tool("17.1","B3")
+    let both = try check([old, tool("17.1","B2")], previews: true)
+    #expect(both.compactMap(\.release).flatMap(\.xcodeOptions).map(\.build) == ["B3", "A5"])
+    let remaining = try check([currentRC, old], previews: true)
+    #expect(remaining.first?.status == .current)
+    #expect(remaining.last?.release?.xcodeOptions.map(\.build) == ["A5"])
+    #expect(try check([currentRC], previews: true).compactMap(\.release).isEmpty)
+    #expect(try check([currentRC, tool("17.0","A5"), old], previews: true).compactMap(\.release).isEmpty)
+}
+
+@Test func xcodeArchiveRejectsUnrelatedFilesOrUnsafeURLs() throws {
+    let url = "https://download.developer.apple.com/Developer_Tools/Xcode_17.1/Xcode_17.1.xip"
+    for path in [url + "?a=1", url + "#fragment",url.replacingOccurrences(of:"apple.com",with:"apple.com.example.org"),
+                 url.replacingOccurrences(of:"17.1",with:"17.2"),url.replacingOccurrences(of:"https:",with:"http:"),
+                 url.replacingOccurrences(of:".xip",with:".pkg"),url.replacingOccurrences(of:"Xcode_17.1",with:"Xcode_17.1_beta")] {
+        let entry = try choice("17.1","B4",["release":true],path)
+        #expect(entry.archive == nil)
+        #expect(entry.developerPage.host == "developer.apple.com")
+    }
+    #expect(throws: HootUpKit.Issue.self) {
+        try choice("17.1 --select","B4",["release":true],url)
+    }
+}

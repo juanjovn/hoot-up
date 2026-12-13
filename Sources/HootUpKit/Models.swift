@@ -74,6 +74,7 @@ public struct Release: Sendable, Equatable {
     var manualReason: String? = nil
     var manualOnly = false
     var usesBuildAsVersion = false
+    public internal(set) var xcodeOptions: [XcodeCatalog.Option] = []
     public var size: Int64? { file?.size }
     public var key: String { version + ":" + (build ?? "") }
 }

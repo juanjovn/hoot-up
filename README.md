@@ -9,13 +9,13 @@
 <p align="center">Find updates for your Mac apps. Install them now or when you quit each app.</p>
 
 <p align="center">
-  <a href="https://github.com/juanjovn/hoot-up/releases/download/v1.0-build.4/Hoot-Up-1.0-build.4.dmg"><img src="Assets/Readme/Download.svg" width="292" height="58" alt="Download Hoot-Up for Mac (.dmg)"></a>
+  <a href="https://github.com/juanjovn/hoot-up/releases/download/v1.0-build.5/Hoot-Up-1.0-build.5.dmg"><img src="Assets/Readme/Download.svg" width="292" height="58" alt="Download Hoot-Up for Mac (.dmg)"></a>
 </p>
 <p align="center">
   <strong>Free · 1.0 preview</strong><br>
   macOS 15 Sequoia or later · Apple silicon and Intel<br>
-  <a href="https://github.com/juanjovn/hoot-up/releases/tag/v1.0-build.4">Release notes</a> ·
-  <a href="https://github.com/juanjovn/hoot-up/releases/download/v1.0-build.4/Hoot-Up-1.0-build.4.dmg.sha256">SHA-256</a> ·
+  <a href="https://github.com/juanjovn/hoot-up/releases/tag/v1.0-build.5">Release notes</a> ·
+  <a href="https://github.com/juanjovn/hoot-up/releases/download/v1.0-build.5/Hoot-Up-1.0-build.5.dmg.sha256">SHA-256</a> ·
   <a href="CONTRIBUTING.md#build-a-local-copy">Build from source</a>
 </p>
 
@@ -31,7 +31,7 @@
 
 ## Get started
 
-1. **[Download the DMG](https://github.com/juanjovn/hoot-up/releases/download/v1.0-build.4/Hoot-Up-1.0-build.4.dmg)** and open it. Drag the owl into **Applications**.
+1. **[Download the DMG](https://github.com/juanjovn/hoot-up/releases/download/v1.0-build.5/Hoot-Up-1.0-build.5.dmg)** and open it. Drag the owl into **Applications**.
 2. **Open Hoot-Up from Applications.** If the matching installer is still mounted, choose **Eject** to close it. The download stays on your Mac.
 3. **Choose Check for Updates.** Checking needs no special permissions. Use **Review Updates** to choose what to install.
 
@@ -52,7 +52,13 @@ Hoot-Up checks at launch and every six hours while running. Change the schedule 
 
 Hoot-Up recognizes renamed and side-by-side Xcode installations in the Applications folders. It checks for compatible stable versions by default. Turn on **Settings → Xcode → Include betas and release candidates** to see previews too.
 
-Hoot-Up uses the actual product build to avoid offering a final release identical to an installed RC. It lists a new download once, even if you keep several versions. **Apple ↗** opens [Apple Developer Downloads](https://developer.apple.com/download/all/?q=Xcode). Your toolchains and selected developer directory stay untouched.
+Choose **Get Xcode…** under **Finish elsewhere**. When both a preview and a newer stable version are available, you can switch between them in the same panel. Hoot-Up compares product builds so it won’t offer a final release identical to an installed RC.
+
+- **Copy Version & Open Xcodes** appears when Hoot-Up finds the signed [Xcodes app](https://github.com/XcodesOrg/XcodesApp). Paste the version into its search field and choose the build shown in Hoot-Up.
+- **Download .xip from Apple** opens the selected archive in your browser when the catalog path matches the expected Apple host, version and release channel. Apple may ask you to sign in. The [Apple Developer Downloads](https://developer.apple.com/download/all/?q=Xcode) link is always available, filtered to the version.
+- **Copy command** puts a version-specific [xcodes CLI](https://github.com/XcodesOrg/xcodes) command on your clipboard. Review it and run it yourself in Terminal if you use the CLI.
+
+Hoot-Up never runs that command, handles your Apple credentials, replaces a toolchain or changes your selected developer directory.
 
 ### Choose how much to automate
 
