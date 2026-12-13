@@ -122,6 +122,64 @@ private func sample(_ name: String = "Sample", from: String = "1.0", to: String 
     }
 }
 
+@Test @MainActor func openAppsRequireSeparateConsentAndUnavailableCopiesStayVisible() {
+    preferences { prefs in
+        let model = Library(prefs: prefs)
+        model.allowChecks()
+        let first = sample()
+        let second = sample("Also Open")
+        model.apply([first, second])
+        model.openApps = [first.app.bundleID]
+        #expect(model.ready.isEmpty && model.inUse.count == 2)
+        model.request([], alwaysReview: true, optionalOpen: model.inUse)
+        #expect(model.review == [first, second])
+        #expect(model.reviewUnchecked == [first.id, second.id])
+        #expect(model.reviewReopen.isEmpty && model.mustQuitManually(first))
+        model.review = []
+        #expect(model.reviewUnchecked.isEmpty && model.reviewReopen.isEmpty && model.queue.isEmpty)
+        model.requestReopen(first)
+        #expect(model.notice?.warning == true && model.review.isEmpty && model.queue.isEmpty)
+    }
+}
+
+@Test @MainActor func terminalChangesRefreshHistoryAndFreezeUnsafeApprovals() {
+    preferences { prefs in
+        let model = Library(prefs: prefs)
+        let item = sample()
+        model.apply([item])
+        model.automatic = true
+        model.pending = [item.id]
+        UpdateEvent.record(item, "Earlier", success: true, in: prefs)
+        let error = RecoveryRequired(folder: UUID().uuidString)
+        UpdatePreferences.hold(item, error, in: prefs)
+        UpdateEvent.record(item, "Check recovery copy", success: false, in: prefs)
+        model.refreshJournal()
+        #expect(!model.automatic && model.pending.isEmpty)
+        #expect(model.history.map(\.note) == ["Check recovery copy", "Earlier"])
+        #expect(model.ready.isEmpty && model.recovery[item.id] == error.folder)
+    }
+}
+
+@Test @MainActor func batchProgressCountsOnlyFinishedRowsAndOnQuitCanBeCancelledDuringScan() {
+    preferences { prefs in
+        let model = Library(prefs: prefs)
+        let a = sample(), b = sample("Other")
+        model.apply([a, b])
+        model.pending = [a.id]
+        model.scanning = true
+        model.whenClosed(a)
+        #expect(model.pending.isEmpty)
+        model.scanning = false
+        model.batchSize = 3
+        model.queue = [a.id, b.id]
+        model.stages = [a.id: "Downloading", b.id: "Verifying app"]
+        #expect(model.subtitle == "1 of 3 done · 2 in progress")
+        #expect(model.updatingApps && !model.canCheck)
+        model.stop()
+        #expect(model.stopping && !model.automatic)
+    }
+}
+
 @Test func batchSummaryCountsOnlyCompletedActions() {
     let mixed = BatchResult(updated: 1, failed: 1, omitted: 2, stopped: true, backupIssue: false)
     #expect(mixed.notice?.message == "Stopped · 1 app updated · 1 failed · 2 skipped")

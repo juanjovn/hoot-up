@@ -106,6 +106,7 @@ struct Sky: View {
 struct Summary: View {
     var model: Library
     let targets: [Finding]
+    let inUse: [Finding]
     @State private var inverted = false
     @Environment(\.accessibilityReduceMotion) var reduceMotion
     var body: some View {
@@ -153,22 +154,28 @@ struct Summary: View {
                             .frame(width: 182, height: 32)
                     } else if model.checking != nil {
                         ProgressView().controlSize(.small).frame(height: 32)
-                    } else if model.active != nil {
+                    } else if model.updatingApps {
                         HStack(spacing: 12) {
-                            ProgressView().controlSize(.small)
+                            if model.batchSize > 1 {
+                                ProgressView(value: Double(model.batchDone), total: Double(model.batchSize))
+                                    .frame(width: 150)
+                                    .accessibilityLabel("Updates completed")
+                            } else {
+                                ProgressView().controlSize(.small)
+                            }
                             Button(model.restoring ? "Cancel" : "Stop") { model.stop() }.disabled(model.finishingSwap)
                                 .help(model.restoring ? "Cancel this restore" : "Stop updates and turn off automatic installs")
                         }
-                    } else if !targets.isEmpty {
+                    } else if !targets.isEmpty || !inUse.isEmpty {
                         Button {
-                            model.request(targets, alwaysReview: true)
+                            model.request(targets, alwaysReview: true, optionalOpen: inUse)
                         } label: {
-                            Label(targets.count == 1 ? "Review 1 Update…" : "Review \(targets.count) Updates…",
+                            Label(targets.count + inUse.count == 1 ? "Review 1 Update…" : "Review \(targets.count + inUse.count) Updates…",
                                   systemImage: "arrow.down.circle.fill")
                                 .font(.system(size: 14, weight: .semibold)).padding(.horizontal, 4)
                         }
                         .prominentGlass()
-                        .help("Review ready apps matching this view")
+                        .help("Choose updates and decide which open apps to reopen")
                     } else {
                         Button("Check Again") { model.scan() }.prominentGlass().disabled(!model.canCheck)
                     }

@@ -39,27 +39,27 @@ public enum Installer {
 
     /// Validate the download and exercise replacement on a disposable copy.
     public static func verify(_ item: Finding, progress: Update = { _ in }) async throws {
-        _ = try await process(item, install: false, keepPrevious: false, progress: progress)
+        _ = try await process(InstallPlan(item), gate: nil, keepPrevious: false, approved: { true }, progress: progress)
     }
 
-    @discardableResult
-    public static func install(_ item: Finding, keepPrevious: Bool = true, scheduledCheck: Date? = nil,
-                               progress: Update = { _ in }) async throws -> PreviousCopy {
-        guard let result = try await process(item, install: true, keepPrevious: keepPrevious,
-                                             scheduledCheck: scheduledCheck, progress: progress) else {
+    static func install(_ plan: InstallPlan, keepPrevious: Bool, gate: CommitGate,
+                        approved: @Sendable () async -> Bool, progress: Update) async throws -> Installation {
+        guard let result = try await process(plan, gate: gate, keepPrevious: keepPrevious,
+                                             approved: approved, progress: progress) else {
             throw Issue("The app was not installed.")
         }
         return result
     }
 
-    private static func process(_ item: Finding, install: Bool, keepPrevious: Bool,
-                                scheduledCheck: Date? = nil, progress: Update) async throws -> PreviousCopy? {
+    private static func process(_ plan: InstallPlan, gate: CommitGate?, keepPrevious: Bool,
+                                approved: @Sendable () async -> Bool, progress: Update) async throws -> Installation? {
+        let item = plan.item
         guard let release = item.release, !release.usesBuildAsVersion, let file = release.file,
               item.app.source == .sparkle || item.app.source == .catalog else {
             throw Issue("Use the app’s own updater.")
         }
         let app = item.app
-        try preflight(app, installing: install)
+        try preflight(app, installing: gate != nil, allowingOpen: plan.reopen != nil)
         let original = try validateSigner(at: app.url)
         let originalNode = try FileID(app.url)
         let scratch = try temporaryFolder()
@@ -85,10 +85,10 @@ public enum Installer {
             try verifyVersions($0, app: app, release: release)
         }
         try Task.checkCancellation()
-        guard install else {
+        guard let gate else {
             await progress("Testing replacement on a copy")
             let copy = scratch.appendingPathComponent("trial.app")
-            try run("/usr/bin/ditto", [app.url.path, copy.path], "Couldn’t create a test copy.", writingTo: scratch)
+            try run("/usr/bin/ditto", [app.url.path, copy.path], "Couldn’t create a test copy.", writingTo: copy)
             try verified.confirm(at: candidate)
             try swap(copy, candidate)
             try verified.confirm(at: copy)
@@ -97,15 +97,57 @@ public enum Installer {
             }
             return nil
         }
-        await progress("Installing")
         let installed = VerifiedUpdate(node: originalNode, app: app, signer: original)
-        return try await replace(installed, with: verified, store: .standard, scratch: scratch,
-                                 saving: keepPrevious ? release : nil, progress: progress) {
-            // A Mac can sleep between starting a download and the final exchange.
-            if let scheduledCheck, !Finding.isFreshForScheduling(scheduledCheck) {
-                throw Issue("The update check expired. Check again before installing.")
+        await progress("Ready")
+        return try await gate.serial {
+            try Task.checkCancellation()
+            try preflight(app, installing: true, allowingOpen: plan.reopen != nil)
+            try installed.confirm(at: app.url)
+            try verified.confirm(at: candidate)
+            try checkSpace(available: availableBytes(scratch))
+            guard await approved() else { throw Issue("Update choices changed. Review the update again.") }
+            if let request = plan.reopen {
+                await progress("Waiting for Quit")
+                try await request.quit(item)
             }
+            let previous: PreviousCopy
+            do {
+                try Task.checkCancellation()
+                guard await approved() else { throw Issue("Update choices changed. Review the update again.") }
+                await progress("Installing")
+                previous = try await replace(installed, with: verified, store: .standard, scratch: scratch,
+                                             saving: keepPrevious ? release : nil, progress: progress) {
+                    if let checked = plan.checked, !Finding.isFreshForScheduling(checked) {
+                        throw Issue("The update check expired. Check again before installing.")
+                    }
+                }
+            } catch {
+                if let request = plan.reopen, !(error is RecoveryRequired) {
+                    await progress("Reopening original")
+                    guard await reopen(request, verified: installed, at: app.url) else {
+                        throw Issue("Update stopped. Check the original copy in Applications before reopening it.")
+                    }
+                }
+                throw error
+            }
+            var warning: String?
+            if let request = plan.reopen {
+                await progress("Reopening")
+                if !(await reopen(request, verified: verified, at: app.url)) {
+                    warning = ReopenRequest.couldNotReopen.localizedDescription
+                }
+            }
+            return Installation(previous: previous, reopenWarning: warning)
         }
+    }
+
+    private static func reopen(_ request: ReopenRequest, verified: VerifiedUpdate, at path: URL) async -> Bool {
+        do {
+            try verified.confirm(at: path)
+            guard let app = Inventory.inspect(path) else { return false }
+            try await Task { @MainActor in try await request.reopen(app) }.value
+            return true
+        } catch { return false }
     }
 
     static func temporaryFolder() throws -> URL {
@@ -115,7 +157,7 @@ public enum Installer {
     }
 
     // Both rename operations preserve file IDs. Use lstat to reject a substituted link.
-    struct FileID: Equatable {
+    struct FileID: Equatable, Sendable {
         let device: dev_t
         let inode: ino_t
 
@@ -188,7 +230,7 @@ public enum Installer {
             owner?.uint32Value == getuid() && fm.isWritableFile(atPath: parent)
     }
 
-    static func preflight(_ app: LocalApp, installing: Bool) throws {
+    static func preflight(_ app: LocalApp, installing: Bool, allowingOpen: Bool = false) throws {
         guard Inventory.roots.contains(where: { $0.path == app.url.deletingLastPathComponent().path }),
               app.url.resolvingSymlinksInPath().path == app.url.path,
               Inventory.inspect(app.url, cask: Inventory.caskLinks()[app.id]) == app else {
@@ -198,7 +240,7 @@ public enum Installer {
             guard canReplace(app) else {
                 throw Issue("Use the app’s updater. This copy requires administrator access.")
             }
-            guard !app.isRunning else { throw Issue("Quit \(app.name) before installing.") }
+            guard allowingOpen || !app.isRunning else { throw Issue("Quit \(app.name) before installing.") }
         }
     }
 
@@ -225,15 +267,39 @@ public enum Installer {
         return min(available - reserve, HTTPS.maxArchiveSize)
     }
 
-    // Sample actual disk usage during unpacking, including files outside the app.
-    // This is a conservative volume guard, not an exact quota for the archive.
-    static func checkSpace(available: Int64, required: Int64 = 0, initial: Int64? = nil) throws {
+    // Check the volume reserve on every sample. When combined writes cross
+    // the growth limit, count only this command's own fresh output.
+    static func checkSpace(available: Int64, required: Int64 = 0, initial: Int64? = nil, output: URL? = nil) throws {
         guard available >= reserve, required >= 0, required <= available - reserve else {
             throw Issue("Free up space on this Mac before trying again.")
         }
         if let initial, initial - available > 8_000_000_000 {
+            if let output, withinOutputLimit(output, limit: 8_000_000_000) { return }
             throw Issue("Unpacking used too much disk space. Use the app’s own updater.")
         }
+    }
+
+    static func withinOutputLimit(_ root: URL, limit: Int64) -> Bool {
+        var remaining = limit
+        var info = stat()
+        guard lstat(root.path, &info) == 0 else { return errno == ENOENT }
+        if info.st_mode & S_IFMT == S_IFREG { return info.st_size <= remaining }
+        guard info.st_mode & S_IFMT == S_IFDIR else { return false }
+        let volume = info.st_dev
+        var readable = true
+        guard let cursor = fm.enumerator(at: root, includingPropertiesForKeys: [],
+                                         errorHandler: { _, _ in readable = false; return false }) else { return false }
+        var count = 0
+        for case let file as URL in cursor {
+            count += 1
+            guard count <= 500_000, lstat(file.path, &info) == 0, info.st_dev == volume else { return false }
+            // The enumerator does not follow symbolic links.
+            if info.st_mode & S_IFMT == S_IFREG {
+                guard info.st_size >= 0, info.st_size <= remaining else { return false }
+                remaining -= info.st_size
+            }
+        }
+        return readable
     }
 
     static func availableBytes(_ directory: URL) throws -> Int64 {
@@ -243,8 +309,9 @@ public enum Installer {
     }
 
     static func run(_ path: String, _ arguments: [String], _ failure: String,
-                            writingTo directory: URL? = nil, timeout: Int = 180, cancellable: Bool = true) throws {
+                    writingTo output: URL? = nil, timeout: Int = 180, cancellable: Bool = true) throws {
         if cancellable { try Task.checkCancellation() }
+        let directory = output?.deletingLastPathComponent()
         let initial = try directory.map(availableBytes)
         if let initial { try checkSpace(available: initial) }
         let process = Process()
@@ -260,7 +327,7 @@ public enum Installer {
         do {
             while finished.wait(timeout: .now() + .milliseconds(200)) == .timedOut {
                 if cancellable { try Task.checkCancellation() }
-                if let directory { try checkSpace(available: availableBytes(directory), initial: initial) }
+                if let directory { try checkSpace(available: availableBytes(directory), initial: initial, output: output) }
                 if DispatchTime.now() >= deadline { throw Issue(failure + " The operation timed out.") }
             }
         } catch {
@@ -274,7 +341,7 @@ public enum Installer {
             throw error
         }
         guard process.terminationStatus == 0 else { throw Issue(failure) }
-        if let directory { try checkSpace(available: availableBytes(directory), initial: initial) }
+        if let directory { try checkSpace(available: availableBytes(directory), initial: initial, output: output) }
     }
 
     private static func detach(_ folder: URL) throws {
@@ -312,7 +379,7 @@ public enum Installer {
         switch kind {
         case .zip:
             try run("/usr/bin/ditto", ["-x", "-k", archive.path, folder.path], "Couldn’t unpack this ZIP file.",
-                    writingTo: directory)
+                    writingTo: folder)
         case .dmg:
             // Let the attach complete before honoring cancellation so cleanup can eject it.
             try run("/usr/bin/hdiutil", ["attach", "-readonly", "-nobrowse", "-noautoopen",
@@ -329,7 +396,7 @@ public enum Installer {
             throw Issue("No single matching app in the download. Use the app’s updater.")
         }
         if kind == .dmg {
-            try run("/usr/bin/ditto", [bundle.path, staged.path], "Couldn’t copy the update.", writingTo: directory)
+            try run("/usr/bin/ditto", [bundle.path, staged.path], "Couldn’t copy the update.", writingTo: staged)
             try detach(folder)
         } else {
             try fm.moveItem(at: bundle, to: staged)
@@ -366,7 +433,7 @@ public enum Installer {
         return slices?.contains(NSNumber(value: architecture)) == true
     }
 
-    private struct VerifiedUpdate {
+    private struct VerifiedUpdate: Sendable {
         let node: FileID
         let app: LocalApp
         let signer: Signer
@@ -419,35 +486,49 @@ public enum Installer {
         return code
     }
 
-    struct Signer {
+    struct Signer: Sendable {
         let team: String
         let hash: Data
-        let requirement: SecRequirement
+        // Transfer the immutable designated requirement bytes between tasks.
+        let requirement: Data
     }
 
-    static func validateSigner(at url: URL, matching original: SecRequirement? = nil) throws -> Signer {
+    static func validateSigner(at url: URL, matching original: Data? = nil) throws -> Signer {
         let code = try signedCode(url)
         let developerID = "anchor apple generic and certificate leaf[field.1.2.840.113635.100.6.1.13] exists"
         var req: SecRequirement?
         var designated: SecRequirement?
+        var bytes: CFData?
         var metadata: CFDictionary?
         let flags = SecCSFlags(rawValue: kSecCSCheckAllArchitectures)
         guard SecRequirementCreateWithString(developerID as CFString, [], &req) == errSecSuccess, let req,
               SecStaticCodeCheckValidity(code, flags, req) == errSecSuccess,
               SecCodeCopyDesignatedRequirement(code, [], &designated) == errSecSuccess, let designated,
+              SecRequirementCopyData(designated, [], &bytes) == errSecSuccess, let bytes,
               SecCodeCopySigningInformation(code, SecCSFlags(rawValue: kSecCSSigningInformation), &metadata) == errSecSuccess,
               let info = metadata as? [String: Any],
               let hash = info[kSecCodeInfoUnique as String] as? Data, !hash.isEmpty,
-              let team = info[kSecCodeInfoTeamIdentifier as String] as? String, !team.isEmpty,
-              original == nil || SecStaticCodeCheckValidity(code, flags, original) == errSecSuccess else {
+              let team = info[kSecCodeInfoTeamIdentifier as String] as? String, !team.isEmpty else {
             throw Issue("Couldn’t verify the developer’s signature. Use the app’s own updater.")
         }
-        return Signer(team: team, hash: hash, requirement: designated)
+        if let original {
+            var previous: SecRequirement?
+            guard SecRequirementCreateWithData(original as CFData, [], &previous) == errSecSuccess, let previous,
+                  SecStaticCodeCheckValidity(code, flags, previous) == errSecSuccess else {
+                throw Issue("The app no longer matches its original signing requirement.")
+            }
+        }
+        return Signer(team: team, hash: hash, requirement: bytes as Data)
     }
 }
 extension Installer {
     public static func previousVersions() async -> [SavedVersion] {
-        VersionStore.standard.list(prune: true)
+        // A CLI restore or install may be reading an archive at the expiry boundary.
+        let store = VersionStore.standard
+        guard FileManager.default.fileExists(atPath: store.base.path) else { return [] }
+        let lock = try? UpdateLock.acquire()
+        defer { withExtendedLifetime(lock) {} }
+        return store.list(prune: lock != nil)
     }
 
     public static func recoveryFolder(_ id: String) -> URL? {
@@ -490,7 +571,7 @@ extension Installer {
         let folder = scratch.appendingPathComponent("previous", isDirectory: true)
         try fm.createDirectory(at: folder, withIntermediateDirectories: false)
         try run("/usr/bin/ditto", ["-x", "-k", archive.path, folder.path],
-                "Couldn’t open the previous version.", writingTo: scratch)
+                "Couldn’t open the previous version.", writingTo: folder)
         let candidate = folder.appendingPathComponent(app.url.lastPathComponent)
         guard candidate.resolvingSymlinksInPath().path == candidate.path else { throw VersionStore.invalid }
         return try verifyCandidate(candidate, app: app, original: signer, checkVersion: check)
@@ -503,7 +584,7 @@ extension Installer {
         try fm.createDirectory(at: folder, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
         let file = VersionStore.archive(in: folder)
         try run("/usr/bin/ditto", ["-c", "-k", "--sequesterRsrc", "--keepParent", "--zlibCompressionLevel", "1",
-                                   backup.path, file.path], "Couldn’t save the previous version.", writingTo: scratch)
+                                   backup.path, file.path], "Couldn’t save the previous version.", writingTo: file)
         let fingerprint = try VersionStore.fingerprint(file)
         // Verify a round trip before discarding the original bundle.
         let restored = try unpackPrevious(file, in: scratch, matching: old.app, signer: new.signer) { prior in
@@ -535,12 +616,16 @@ extension Installer {
         // Past this point the new app is installed and verified. Cancellation
         // or a full disk may change the backup outcome, never the install result.
         if release != nil { await progress("Saving previous version") }
-        let outcome = try retire(backup, save: release.map { release in
-            { try archive(backup, old: installed, new: candidate, release: release, scratch: scratch, store: store) }
-        }, confirm: {
-            try candidate.confirm(at: app.url)
-            try installed.confirm(at: backup)
-        }, trash: { try fm.trashItem(at: $0, resultingItemURL: nil) })
+        // A Stop on another row must not cancel archiving after this swap.
+        // Await cleanup before freeing the scratch directory or commit gate.
+        let outcome = try await Task.detached {
+            try retire(backup, save: release.map { release in
+                { try archive(backup, old: installed, new: candidate, release: release, scratch: scratch, store: store) }
+            }, confirm: {
+                try candidate.confirm(at: app.url)
+                try installed.confirm(at: backup)
+            }, trash: { try fm.trashItem(at: $0, resultingItemURL: nil) })
+        }.value
         if case .archived = outcome { _ = store.list(prune: true) }
         return outcome
     }

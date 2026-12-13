@@ -8,6 +8,14 @@ The latest preview receives fixes. Keep a backup of important data. If you suspe
 
 See [installation and recovery](README.md#installation-and-recovery) for the checks, limitations and previous-copy locations.
 
+## Updates from the app and Terminal
+
+The app and the bundled CLI use the same installer, verification checks, archive policy and per-user installation lock. Up to three downloads can be prepared together. The last checks, quit requests, exchanges and recovery actions run one app at a time. A failed post-exchange verification stops the batch and puts the affected app on hold.
+
+Quitting another app always needs an explicit review. Approval is tied to a specific path, bundle ID, process ID and launch date. The updater requests a normal quit only after it verifies the staged copy. It refuses ambiguous instances and ancestor processes. A timeout leaves the installation untouched. Automatic updates and unattended commands never request a quit.
+
+The optional command is a user-owned link in `~/.local/bin`. Keep this folder private to your account. Hoot-Up leaves existing commands and shell startup files alone. Run the CLI without elevated privileges. Review terminal output before sharing it, including JSON, which can reveal local paths, app names and versions.
+
 ## Hoot-Up releases
 
 Official builds starting with 1.0 build 7 contain an Ed25519 public key. The corresponding private key stays in the maintainer’s Keychain. The [release feed](https://github.com/juanjovn/hoot-up/blob/main/Updates/appcast.xml) and the exact DMG each have their own signature. Hoot-Up checks the feed before parsing it and verifies the DMG before mounting it. It accepts only newer builds from the expected repository. A valid release signature establishes that the signing key authorized those bytes. It cannot establish that the software is free of bugs or malware.

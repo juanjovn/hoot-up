@@ -1,4 +1,5 @@
 import AppKit
+import Darwin
 import Foundation
 
 public struct Issue: LocalizedError, Sendable {
@@ -53,8 +54,16 @@ public struct LocalApp: Identifiable, Sendable, Equatable {
     // Replacement can leave every version string intact. Include the
     // directory identity when comparing an offer to an On Quit approval.
     var installationID: UInt64? = nil
+    static func exited(_ pid: pid_t) -> Bool {
+        pid > 1 && Darwin.kill(pid, 0) != 0 && errno == ESRCH
+    }
+
+    var instances: [NSRunningApplication] {
+        NSRunningApplication.runningApplications(withBundleIdentifier: bundleID)
+            .filter { !Self.exited($0.processIdentifier) }
+    }
     public var isRunning: Bool {
-        !NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).isEmpty
+        !instances.isEmpty
     }
 }
 

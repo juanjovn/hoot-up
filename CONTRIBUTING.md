@@ -10,7 +10,9 @@ Use Xcode 27 with the macOS SDK, Swift 6, and the Command Line Tools selected in
 git clone https://github.com/juanjovn/hoot-up.git
 cd hoot-up
 swift test
+swift run HootUpCLI --help
 Scripts/build.sh
+dist/Hoot-Up.app/Contents/Helpers/hoot-up --version
 open dist/Hoot-Up.app
 ```
 
@@ -48,7 +50,9 @@ Keep the private key out of Git, build logs, and CI. Never sign an unreviewed ch
 - Use local fixtures with example domains and temporary directories. The unit tests do not contact publishers or change installed software.
 - For refresh changes, cover a staged rollout, a self-update during lookup and a changed download after **On Quit** approval. Check that refreshing one app leaves other offers and the global schedule alone.
 - For recovery changes, use two signed versions of a disposable app. Check a full update and restore, refusal after a changed installation, skip persistence, archive expiry and a failed cleanup. Keep real Applications folders and Trash out of the test.
-- `swift run Check` performs real update lookups. `swift run Check --verify "App Name"` can also download a supported update and try the exchange on a temporary copy. Check the final output for a verification result. These commands print installed names and versions. Remove identifying information before sharing output.
+- `swift run HootUpCLI list` stays local. `swift run HootUpCLI check "App Name"` looks up a specific app. `swift run HootUpCLI verify "App Name"` downloads a supported update and tries the exchange on a disposable copy. Remove identifying information from output before sharing it.
+- For CLI work, test ambiguous names, JSON and exit codes, interactive refusal and cancellation. Test link changes with a temporary home directory. Run a second instance during an install and check that it can only read.
+- For batch changes, check overlap during preparation and exclusive replacement. Use a disposable regular app to test **Update & Reopen**, refusal to quit, a changed process and reopening the verified original after a cancelled exchange. Never test quit requests on someone’s real apps.
 - For catalog entries, provide the exact bundle ID, the official cask and tests for mismatched identity or artifacts. Keep the vendor’s update requirements intact. Unsupported downloads should get a clear handoff.
 - When testing the installer, use a disposable copy. Verify that only the matching image offers Eject on the first launch from Applications. Check Keep Mounted, a second launch and a launch directly from the image.
 - For UI changes, check the narrow window, keyboard navigation, Reduce Motion, and light and dark appearances. Use fictional data in screenshots.

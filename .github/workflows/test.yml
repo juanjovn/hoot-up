@@ -19,6 +19,7 @@ jobs:
       - run: xcodebuild -version
       - run: swift test
       - run: swift build --product HootUpRelaunch
+      - run: swift build --product HootUpCLI && swift run --skip-build HootUpCLI --help
       - run: bash -n Scripts/build.sh && bash -n Scripts/dmg.sh && bash -n Scripts/sign-update.sh
       - run: xcrun swiftc -swift-version 6 -parse-as-library -typecheck Sources/HootUpKit/*.swift Scripts/VerifyUpdate.swift
       - run: plutil -lint Assets/Info.plist

@@ -7,8 +7,8 @@ struct MainView: View {
     @State private var coverage = false
     @State private var confirmClear = false
 
-    private var visibleReady: [Finding] {
-        model.ready.filter {
+    private func visible(_ findings: [Finding]) -> [Finding] {
+        findings.filter {
             model.page != .history && model.matches($0) &&
                 (model.page != .library || filter == nil || $0.app.source == filter)
         }
@@ -16,7 +16,7 @@ struct MainView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            Summary(model: model, targets: visibleReady)
+            Summary(model: model, targets: visible(model.ready), inUse: visible(model.inUse))
             AppNavigation(model: model, filter: $filter)
             if !model.recovery.isEmpty && model.page != .history {
                 HStack {
@@ -247,6 +247,7 @@ struct AppRow: View {
     private var app: LocalApp { item.app }
     private var excluded: Bool { model.excluded.contains(item.id) }
     private var open: Bool { model.isOpen(item) }
+    private var canReopen: Bool { open && item.canInstall && ReopenRequest.capture(item) != nil }
     private var queued: Bool { model.pending.contains(item.id) }
     private var auto: Bool { model.automatic && item.permitsAuto && !excluded }
     private var error: String? { model.errors[item.id] }
@@ -297,7 +298,8 @@ struct AppRow: View {
                 }
             }
             Spacer(minLength: 0)
-            if item.release != nil || item.status == .current || app.source == .chrome {
+            if model.stages[item.id] == nil && (!open || !item.canInstall) &&
+                (item.release != nil || item.status == .current || app.source == .chrome) {
                 Text(app.source == .catalog ? "Catalog" : app.source.rawValue)
                     .font(.callout).lineLimit(1).foregroundStyle(.secondary).help(app.source.rawValue)
             }
@@ -315,7 +317,12 @@ struct AppRow: View {
     }
 
     @ViewBuilder private var actions: some View {
-        if item.id == model.active || item.id == model.checking {
+        if let stage = model.stages[item.id] {
+            HStack(spacing: 7) {
+                ProgressView().controlSize(.small).accessibilityHidden(true)
+                Text(stage).font(.callout).lineLimit(1).foregroundStyle(.secondary)
+            }.accessibilityElement(children: .combine)
+        } else if item.id == model.checking || (model.restoring && model.queue.contains(item.id)) {
             ProgressView().controlSize(.small).accessibilityLabel(model.checking != nil ? "Checking" : model.step)
         } else if model.recovery[item.id] != nil {
             Button("Review…") { model.query = ""; model.page = .history }
@@ -325,6 +332,28 @@ struct AppRow: View {
             Text("Queued").foregroundStyle(.secondary)
         } else if model.isSkipped(item) {
             Button("Unskip") { model.skip(item) }
+        } else if item.canInstall && open {
+            HStack(spacing: 8) {
+                if auto && error == nil {
+                    Text("On quit").font(.callout).foregroundStyle(.secondary)
+                } else if queued {
+                    Button("Cancel") { model.whenClosed(item) }
+                        .accessibilityLabel("Cancel update for \(app.name)")
+                } else if item.permitsAuto {
+                    Button("On Quit") { model.whenClosed(item) }
+                        .disabled(!model.canCheck)
+                        .help("Update when you quit \(app.name) in this session")
+                        .accessibilityLabel("Update \(app.name) on quit")
+                }
+                if canReopen {
+                    Button("Update & Reopen…") { model.requestReopen(item) }
+                        .disabled(!model.canCheck)
+                        .help("Quit, update and reopen \(app.name)")
+                        .accessibilityLabel("Quit, update and reopen \(app.name)")
+                } else if !item.permitsAuto {
+                    Text("Quit first").foregroundStyle(.secondary)
+                }
+            }
         } else if queued {
             if auto {
                 Button("Skip Version") { model.skip(item) }
@@ -334,26 +363,13 @@ struct AppRow: View {
                     .accessibilityLabel("Cancel update for \(app.name)")
             }
         } else if item.canInstall {
-            if open {
-                if auto && error == nil {
-                    Text("On quit").font(.callout).foregroundStyle(.secondary)
-                } else if !item.permitsAuto {
-                    Text("Quit to review").font(.callout).foregroundStyle(.secondary)
-                } else {
-                    Button("On Quit") { model.whenClosed(item) }
-                        .disabled(!model.canCheck)
-                        .help("Update when you quit \(app.name) in this session")
-                        .accessibilityLabel("Update \(app.name) on quit")
-                }
-            } else {
-                Button { model.request([item], alwaysReview: hasOtherCopy) } label: {
-                    Text(actionTitle)
-                        .font(.system(size: 12, weight: .semibold)).foregroundStyle(Color.accentColor)
-                        .frame(minWidth: 70, minHeight: 27)
-                        .padding(.horizontal, 6).background(Color.accentColor.opacity(0.11), in: Capsule())
-                }.buttonStyle(.plain).disabled(model.busy).opacity(model.busy ? 0.55 : 1)
-                    .accessibilityLabel("\(actionTitle) \(app.name)")
-            }
+            Button { model.request([item], alwaysReview: hasOtherCopy) } label: {
+                Text(actionTitle)
+                    .font(.system(size: 12, weight: .semibold)).foregroundStyle(Color.accentColor)
+                    .frame(minWidth: 70, minHeight: 27)
+                    .padding(.horizontal, 6).background(Color.accentColor.opacity(0.11), in: Capsule())
+            }.buttonStyle(.plain).disabled(model.busy).opacity(model.busy ? 0.55 : 1)
+                .accessibilityLabel("\(actionTitle) \(app.name)")
         } else if item.status == .current {
             Label("Current", systemImage: "checkmark").font(.callout).foregroundStyle(.secondary)
         } else if app.source == .xcode, let choices = item.release?.xcodeOptions, let primary = choices.first {
@@ -378,6 +394,9 @@ struct AppRow: View {
     }
 
     @ViewBuilder private var options: some View {
+        if canReopen && !model.isSkipped(item) {
+            Button("Quit, Update & Reopen…") { model.requestReopen(item) }.disabled(!model.canCheck)
+        }
         if model.recovery[item.id] == nil {
             Button("Check Again") { model.recheck(item) }.disabled(!model.canCheck)
         }
@@ -392,7 +411,7 @@ struct AppRow: View {
         if (app.source == .catalog || app.source == .sparkle) && (item.release == nil || item.canInstall) && model.recovery[item.id] == nil {
             Button(excluded ? "Allow Automatic Updates" : "Exclude from Automatic Updates") {
                 if excluded { model.excluded.remove(item.id) } else { model.excluded.insert(item.id) }
-            }.disabled(model.active == item.id)
+            }.disabled(model.queue.contains(item.id))
         }
         if model.recovery[item.id] == nil {
             Button("Open \(app.name)") { NSWorkspace.shared.open(app.url) }

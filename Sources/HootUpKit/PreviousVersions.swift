@@ -60,7 +60,7 @@ struct VersionStore: Sendable {
         return VersionStore(base: support.appendingPathComponent("Hoot-Up", isDirectory: true))
     }
 
-    private func directory(_ url: URL, create: Bool, privateOnly: Bool = true) throws {
+    func directory(_ url: URL, create: Bool, privateOnly: Bool = true) throws {
         guard url.resolvingSymlinksInPath().path == url.path else { throw Self.invalid }
         if create, mkdir(url.path, 0o700) != 0, errno != EEXIST { throw Self.invalid }
         var state = stat()

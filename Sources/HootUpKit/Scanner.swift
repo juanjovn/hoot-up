@@ -191,6 +191,28 @@ public enum Scanner {
         return reconcile(current.filter { !$0.needsCheck } + fresh, with: Inventory.apps())
     }
 
+    /// Query only the installations selected locally by the caller. Other Xcode
+    /// copies inform the single catalog check, but never become extra targets.
+    public static func scan(_ selected: [LocalApp], in inventory: [LocalApp],
+                            includeXcodePreviews: Bool = false) async -> [Finding] {
+        let ids = Set(selected.map(\.id))
+        let xcodes = selected.contains { $0.source == .xcode }
+        let group = inventory.filter { ids.contains($0.id) || (xcodes && $0.source == .xcode) }
+        let findings = await lookup(group, includeXcodePreviews: includeXcodePreviews)
+        let current = Inventory.apps().filter { ids.contains($0.id) || (xcodes && $0.source == .xcode) }
+        return selectedResults(selected, findings: findings, current: current)
+    }
+
+    static func selectedResults(_ selected: [LocalApp], findings: [Finding], current: [LocalApp]) -> [Finding] {
+        let fresh = reconcile(findings, with: current)
+        return selected.map { app in
+            guard let item = fresh.first(where: { $0.id == app.id && $0.app.bundleID == app.bundleID }) else {
+                return Finding(app: app, status: .failed("App moved or was replaced during the check"))
+            }
+            return item
+        }
+    }
+
     /// A user-initiated recheck does not reset the schedule or start a batch.
     public static func recheck(_ item: Finding, in previous: [Finding], includeXcodePreviews: Bool) async -> [Finding] {
         let apps = Inventory.apps()

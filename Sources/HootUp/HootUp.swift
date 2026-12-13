@@ -58,8 +58,8 @@ struct HootUpApp: App {
             CommandGroup(replacing: .newItem) {
                 Button("Check for Updates") { library.scan() }
                     .keyboardShortcut("r").disabled(!library.canCheck)
-                Button("Review All Ready Apps…") { library.request(library.ready, alwaysReview: true) }
-                    .disabled(!library.canCheck || library.ready.isEmpty)
+                Button("Review App Updates…") { library.request(library.ready, alwaysReview: true, optionalOpen: library.inUse) }
+                    .disabled(!library.canCheck || (library.ready.isEmpty && library.inUse.isEmpty))
             }
             CommandGroup(after: .toolbar) {
                 ForEach(Array(Page.allCases.enumerated()), id: \.offset) { index, page in
@@ -89,15 +89,20 @@ struct QuickMenu: View {
     }
     var body: some View {
         Text(model.title)
+        if model.updatingApps {
+            Text(model.subtitle)
+            Button(model.restoring ? "Cancel Restore" : "Stop Updates") { model.stop() }
+                .disabled(model.finishingSwap)
+        }
         Button("Open Hoot-Up") { show() }
         Button("Check for Updates") { model.scan() }.disabled(!model.canCheck)
         HootUpdateCommand(model: model)
-        Button("Update \(model.ready.count) Ready…") {
+        Button("Review App Updates…") {
             show()
-            model.request(model.ready, alwaysReview: true)
-        }.disabled(!model.canCheck || model.ready.isEmpty)
+            model.request(model.ready, alwaysReview: true, optionalOpen: model.inUse)
+        }.disabled(!model.canCheck || (model.ready.isEmpty && model.inUse.isEmpty))
         Divider()
         Button("Settings…") { show(); model.settings = true }.disabled(model.starting || model.welcome || !model.review.isEmpty || model.updatingHootUp != nil)
-        Button("Quit Hoot-Up") { NSApp.terminate(nil) }.disabled(model.active != nil || model.updatingHootUp != nil)
+        Button("Quit Hoot-Up") { NSApp.terminate(nil) }.disabled(model.updatingApps || model.updatingHootUp != nil)
     }
 }

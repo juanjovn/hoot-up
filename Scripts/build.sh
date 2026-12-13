@@ -13,31 +13,37 @@ mkdir -p "$contents/MacOS" "$contents/Resources" "$contents/Helpers"
 # SwiftPM executables. Link each architecture with the SwiftPM native driver.
 slices=()
 helpers=()
+commands=()
 for arch in arm64 x86_64; do
     flags=(--build-system native --scratch-path .build/portable --arch "$arch" -c "$mode")
     swift build "${flags[@]}" --product Hoot-Up
     swift build "${flags[@]}" --product HootUpRelaunch
+    swift build "${flags[@]}" --product HootUpCLI
     bin="$(swift build "${flags[@]}" --show-bin-path)"
     slices+=("$bin/Hoot-Up")
     helpers+=("$bin/HootUpRelaunch")
+    commands+=("$bin/HootUpCLI")
 done
 executable="$contents/MacOS/Hoot-Up"
 helper="$contents/Helpers/HootUpRelaunch"
+cli="$contents/Helpers/hoot-up"
 xcrun lipo -create "${slices[@]}" -output "$executable"
 xcrun lipo -create "${helpers[@]}" -output "$helper"
+xcrun lipo -create "${commands[@]}" -output "$cli"
 for arch in arm64 x86_64; do
     xcrun lipo "$executable" -verify_arch "$arch"
     xcrun lipo "$helper" -verify_arch "$arch"
+    xcrun lipo "$cli" -verify_arch "$arch"
 done
 minimum="$(plutil -extract LSMinimumSystemVersion raw Assets/Info.plist)"
-for component in "$executable" "$helper"; do
+for component in "$executable" "$helper" "$cli"; do
     xcrun vtool -show-build "$component" | awk -v min="$minimum" '
     $1 == "minos" && $2 == min { minimumCount++ }
     $1 == "sdk" && $2 + 0 >= 26 { sdkCount++ }
     END { exit !(minimumCount == 2 && sdkCount == 2) }
 ' || { echo "Check the SDK and minimum macOS version for both architectures." >&2; exit 1; }
 done
-if [[ "$mode" == release ]]; then xcrun strip -S "$executable" "$helper"; fi
+if [[ "$mode" == release ]]; then xcrun strip -S "$executable" "$helper" "$cli"; fi
 cp Assets/Owl.png "$contents/Resources/"
 cp LICENSE Assets/NOTICE.md "$contents/Resources/"
 cp Assets/Info.plist "$contents/Info.plist"
@@ -58,10 +64,15 @@ test -s "$contents/Resources/AppIcon.icns"
 sign=(--force --options runtime --sign "${SIGN_IDENTITY:--}")
 if [[ -n "${SIGN_IDENTITY:-}" && "$SIGN_IDENTITY" != "-" ]]; then sign+=(--timestamp); fi
 codesign "${sign[@]}" --identifier com.juanjovn.HootUp.Relaunch "$helper"
+codesign "${sign[@]}" --identifier com.juanjovn.HootUp.CLI "$cli"
 helper_hash="$(shasum -a 256 "$helper" | cut -d ' ' -f 1)"
 plutil -insert HootUpRelaunchSHA256 -string "$helper_hash" "$contents/Info.plist"
 codesign "${sign[@]}" "$app"
 codesign --verify --deep --strict "$app"
+version="$(plutil -extract CFBundleShortVersionString raw "$contents/Info.plist")"
+build="$(plutil -extract CFBundleVersion raw "$contents/Info.plist")"
+test "$("$cli" --version)" = "Hoot-Up $version (build $build)"
+"$cli" --help > /dev/null
 if [[ -d dist/Hoot-Up.app ]]; then
     mv dist/Hoot-Up.app "$stage/previous.app"
 fi

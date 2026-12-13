@@ -15,6 +15,7 @@
   <strong>Free · 1.0 preview</strong><br>
   macOS 15 Sequoia or later · Apple silicon and Intel<br>
   <a href="#install-hoot-up"><strong>How to install</strong></a> ·
+  <a href="#command-line">Terminal</a> ·
   <a href="https://github.com/juanjovn/hoot-up/releases/tag/v1.0-build.7">Release notes</a> ·
   <a href="https://github.com/juanjovn/hoot-up/releases/download/v1.0-build.7/Hoot-Up-1.0-build.7.dmg.sha256">SHA-256</a> ·
   <a href="CONTRIBUTING.md#build-a-local-copy">Build from source</a>
@@ -61,12 +62,16 @@ The app checks signatures on both the release information and the DMG before ope
 | In the Updates tab | What you can do |
 | --- | --- |
 | **Ready to update** | Review one app or a batch. Search first to narrow the batch. |
-| **In use** | Choose **On Quit** to queue an eligible update for this session. Hoot-Up never quits another app for you. |
+| **In use** | **On Quit** waits until you quit the app yourself. **Update & Reopen…** lets you ask Hoot-Up to quit, update and reopen it now. |
 | **Finish elsewhere** | Open the store or publisher, or copy a Homebrew command. Hoot-Up reads the installed version again when you return. |
 | **Check again** | Check a new or changed app, or find the next release after a required intermediate update. |
 | **Couldn’t check** | See what went wrong. Choose **Check Again** for one app or **⌘R** for all of them. |
 
-Choose **••• → Check Again** on any app to refresh just its source. This leaves your scheduled checks in place. A changed app or download cancels its pending **On Quit** approval.
+**Updating several apps?** Hoot-Up 1.1 downloads and verifies up to three at once, with fewer jobs when space is tight. Each row shows its progress. It replaces apps one at a time so you only have to deal with one quit request at a time. You can follow the batch or stop it from the menu bar.
+
+**Want an open app back after the update?** Save your work, choose **Update & Reopen…**, then confirm **Quit, Update & Reopen**. In a batch, open apps start unchecked. Tick only the ones you want to restart. Hoot-Up verifies each update before asking that app to quit. If it stays open for 45 seconds, Hoot-Up leaves it alone. It never forces an app to quit. The app decides which windows and documents to restore.
+
+If you prefer to quit an app yourself, **On Quit** queues an eligible update for this session. Choose **••• → Check Again** on any app to refresh just its source. This leaves your scheduled checks in place. A changed app or download cancels its pending **On Quit** approval.
 
 **All Apps** includes apps with no compatible source. Click the footer to see coverage. **History** keeps your last 100 attempts and lets you [restore a previous version](#installation-and-recovery). Switch tabs with **⌘1**, **⌘2**, **⌘3** and search with **⌘F**.
 
@@ -88,6 +93,45 @@ Hoot-Up never runs that command, handles your Apple credentials, replaces a tool
 - **Auto-update** starts off. Turning it on updates eligible closed apps immediately and after future checks. Major upgrades and phased releases stay manual. Unattended offers expire after 24 hours. If checks run only at launch, press **⌘R** to refresh expired offers.
 - **Skip This Version** ignores a specific release. **Exclude from Automatic Updates** keeps an app manual. Unchecking a review row only changes that batch.
 - **Stop** cancels the batch, disables automatic updates and clears pending On Quit requests.
+
+## Command line
+
+In Hoot-Up 1.1, open **Settings → Command line → Install CLI**. This creates `~/.local/bin/hoot-up`. Choose **Remove Link** there to undo it. The link follows updates to Hoot-Up at the same location. Neither action edits your shell files.
+
+If Terminal can’t find the command, use `~/.local/bin/hoot-up` or paste the **Copy PATH Command** from Settings for the current session.
+
+```sh
+hoot-up list                          # Local inventory, no network requests
+hoot-up check                         # Updates and issues
+hoot-up check "Google Chrome" --json  # Just this app
+hoot-up update --all --dry-run        # Preview without downloading installers
+hoot-up update --all                  # Review eligible closed apps and confirm
+hoot-up update "My Editor" --reopen   # Ask to quit and reopen a named app
+```
+
+Use an exact name, bundle ID or absolute path from `list`. Quote names with spaces. If multiple copies match, use the full path. The CLI shares Hoot-Up’s skip list, exclusions, Xcode preferences, previous versions and History. Use the Mac app to update Hoot-Up itself.
+
+<details>
+<summary>Automation, verification and exit codes</summary>
+
+- `check --all` includes current and unmanaged apps. `check --previews` adds Xcode betas and release candidates for this check.
+- `verify "My Editor"` downloads an eligible update and tests the exchange on a disposable copy. It leaves the installed app alone.
+- `update --all --yes --jobs 2 --json` runs without a prompt. Both `--all` and `--yes` skip running, excluded, skipped and manual-only releases. Set `--jobs` to 1, 2 or 3. Run as your normal user. If macOS denies installation access, review App Management or use the Mac app.
+- `--reopen` requires named apps and interactive confirmation. It can’t be combined with `--yes` or `--all`. The CLI won’t ask its own parent app to quit. Press **Control-C** to stop future work. An exchange in progress finishes safely.
+- `--json` writes a single object with `apps` and `summary` to standard output. A command error returns an `error` object. For JSON updates, add `--yes` or `--dry-run`. Treat output as private because it includes local paths and app versions.
+
+| Exit | Meaning |
+| --- | --- |
+| 0 | Completed |
+| 1 | Failure, incomplete result or installation warning |
+| 2 | Invalid arguments or ambiguous or missing app |
+| 3 | `check --exit-code` found an update you haven’t skipped |
+| 4 | The requested app couldn’t be updated or verified |
+| 130 | Cancelled |
+
+To run the packaged tool without adding a link, use `"/Applications/Hoot-Up.app/Contents/Helpers/hoot-up" --help`.
+
+</details>
 
 ## What Hoot-Up can check
 
@@ -130,7 +174,7 @@ Hoot-Up never asks for Full Disk Access, Accessibility access or an Apple Accoun
 
 Hoot-Up updates itself with a short-lived helper that runs as your user. Its [release signature](SECURITY.md#hoot-up-releases) is separate from Apple notarization. Hoot-Up keeps a temporary recovery copy during relaunch. Its own updates stay out of batches and the seven-day restore list.
 
-For other apps, only closed, user-owned copies in the two top-level Applications folders are eligible. Hoot-Up checks the archive before extraction, then verifies the bundle ID, versions, architecture, Developer ID, team and original [designated requirement](https://developer.apple.com/documentation/technotes/tn3127-inside-code-signing-requirements). It checks the staged signature and runs the macOS execution assessment.
+For other apps, Hoot-Up only replaces user-owned copies in the two top-level Applications folders. Each app must be closed before the exchange. Hoot-Up checks the archive before extraction, then verifies the bundle ID, versions, architecture, Developer ID, team and original [designated requirement](https://developer.apple.com/documentation/technotes/tn3127-inside-code-signing-requirements). It checks the staged signature and runs the macOS execution assessment.
 
 Hoot-Up rechecks both apps before an atomic exchange on the same volume. By default it keeps **one previous version per app for seven days**. It checks the compressed copy by unpacking and verifying it before removing the old bundle. This keeps loose app copies out of Trash and search. Only apps Hoot-Up replaces get an archive.
 

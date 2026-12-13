@@ -34,7 +34,7 @@ struct PreviousRow: View {
                 if let reason { Text(reason).foregroundStyle(.secondary).font(.callout) }
             }
             Spacer(minLength: 0)
-            if model.active == saved.path {
+            if model.queue.contains(saved.path) {
                 ProgressView().controlSize(.small)
             } else {
                 Button("Restore…") { model.restoreChoice = saved }
