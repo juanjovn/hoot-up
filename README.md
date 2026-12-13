@@ -9,15 +9,15 @@
 <p align="center">Find updates for your Mac apps. Install them now or when you quit each app.</p>
 
 <p align="center">
-  <a href="https://github.com/juanjovn/hoot-up/releases/download/v1.0-build.7/Hoot-Up-1.0-build.7.dmg"><img src="Assets/Readme/Download.svg" width="292" height="58" alt="Download Hoot-Up for Mac (.dmg)"></a>
+  <a href="https://github.com/juanjovn/hoot-up/releases/download/v1.1-build.8/Hoot-Up-1.1-build.8.dmg"><img src="Assets/Readme/Download.svg" width="292" height="58" alt="Download Hoot-Up for Mac (.dmg)"></a>
 </p>
 <p align="center">
-  <strong>Free · 1.0 preview</strong><br>
+  <strong>Free · 1.1 preview</strong><br>
   macOS 15 Sequoia or later · Apple silicon and Intel<br>
   <a href="#install-hoot-up"><strong>How to install</strong></a> ·
   <a href="#command-line">Terminal</a> ·
-  <a href="https://github.com/juanjovn/hoot-up/releases/tag/v1.0-build.7">Release notes</a> ·
-  <a href="https://github.com/juanjovn/hoot-up/releases/download/v1.0-build.7/Hoot-Up-1.0-build.7.dmg.sha256">SHA-256</a> ·
+  <a href="https://github.com/juanjovn/hoot-up/releases/tag/v1.1-build.8">Release notes</a> ·
+  <a href="https://github.com/juanjovn/hoot-up/releases/download/v1.1-build.8/Hoot-Up-1.1-build.8.dmg.sha256">SHA-256</a> ·
   <a href="CONTRIBUTING.md#build-a-local-copy">Build from source</a>
 </p>
 
@@ -33,7 +33,7 @@
 
 ## Install Hoot-Up
 
-Use steps 2 and 3 only if macOS can’t verify Hoot-Up and you trust the [official download](https://github.com/juanjovn/hoot-up/releases/download/v1.0-build.7/Hoot-Up-1.0-build.7.dmg). **Stop if macOS reports damage or malware.**
+Use steps 2 and 3 only if macOS can’t verify Hoot-Up and you trust the [official download](https://github.com/juanjovn/hoot-up/releases/download/v1.1-build.8/Hoot-Up-1.1-build.8.dmg). **Stop if macOS reports damage or malware.**
 
 <p align="center">
   <img src="Assets/Readme/Install.png" width="232" alt="1. Open the DMG, drag Hoot-Up to Applications, then open it from there.">
