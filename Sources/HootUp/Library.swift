@@ -15,8 +15,33 @@ enum Page: String, CaseIterable {
     case updates = "Updates", library = "All Apps", history = "History"
 }
 
+struct Notice: Equatable {
+    let message: String
+    var warning = false
+    var history = false
+}
+
+struct BatchResult {
+    let updated: Int
+    let failed: Int
+    let omitted: Int
+    let stopped: Bool
+    let backupIssue: Bool
+
+    var notice: Notice? {
+        var parts = [String]()
+        if stopped { parts.append("Stopped") }
+        if updated > 0 { parts.append(updated == 1 ? "1 app updated" : "\(updated) apps updated") }
+        if failed > 0 { parts.append("\(failed) failed") }
+        if omitted > 0 { parts.append("\(omitted) skipped") }
+        if backupIssue { parts.append("Check backup details") }
+        guard !parts.isEmpty else { return nil }
+        return Notice(message: parts.joined(separator: " · "), warning: failed > 0 || backupIssue, history: updated + failed > 0)
+    }
+}
+
 @MainActor @Observable final class Library {
-    private let prefs = UserDefaults.standard
+    private let prefs: UserDefaults
     var items = [Finding]()
     var page: Page = .updates
     var query = ""
@@ -35,7 +60,16 @@ enum Page: String, CaseIterable {
     var confirmAuto = false
     var review = [Finding]()
     var history = [Event]()
-    var skipped = [String: String]() { didSet { prefs.set(skipped, forKey: "skipped") } }
+    var versions = [SavedVersion]()
+    var restoreChoice: SavedVersion?
+    var notice: Notice?
+    var keepPrevious = true { didSet { prefs.set(keepPrevious, forKey: "keepPrevious") } }
+    private(set) var recovery = [String: String]() { didSet { prefs.set(recovery, forKey: "recovery") } }
+    private(set) var checking: String?
+    private(set) var restoring = false
+    var skipped = [String: Set<String>]() {
+        didSet { prefs.set(skipped.mapValues { $0.sorted() }, forKey: "skipped") }
+    }
     var excluded = Set<String>() { didSet { prefs.set(Array(excluded), forKey: "excluded") } }
     var pending = Set<String>()
     var automatic = false { didSet { prefs.set(automatic, forKey: "automatic") } }
@@ -48,9 +82,15 @@ enum Page: String, CaseIterable {
     private var worker: Task<Void, Never>?
     private var autoInProgress = false
     private var retryOnScan = Set<String>()
+    private var checkedAt = [String: Date]()
     private var scheduler: Timer?
-    var busy: Bool { scanning || active != nil }
-    var canCheck: Bool { allowed && !quitting && !welcome && !busy && review.isEmpty && !confirmAuto && !settings }
+    private var localRefresh: Task<Void, Never>?
+    private var archiveRefresh: Task<Void, Never>?
+    private var lastPrune: Date?
+    var busy: Bool { scanning || checking != nil || active != nil }
+    var canCheck: Bool {
+        allowed && !quitting && !welcome && !busy && review.isEmpty && !confirmAuto && !settings && restoreChoice == nil
+    }
     var updates: [Finding] {
         items.filter { $0.release != nil && !isSkipped($0) }
     }
@@ -59,28 +99,43 @@ enum Page: String, CaseIterable {
     var elsewhere: [Finding] { updates.filter { !$0.canInstall } }
     var checked: Int { items.filter(\.checked).count }
     var failed: [Finding] { items.filter { if case .failed = $0.status { true } else { false } } }
+    var needsCheck: [Finding] { items.filter(\.needsCheck) }
+    var incomplete: Bool { !failed.isEmpty || !needsCheck.isEmpty || !recovery.isEmpty }
     var title: String {
         if !allowed { return "Welcome to Hoot-Up" }
         if scanning { return "Checking apps…" }
+        if checking != nil { return "Checking again…" }
+        if restoring { return "Restoring app…" }
         if active != nil { return "Updating apps…" }
+        if !recovery.isEmpty { return "Review needed" }
         if items.isEmpty { return "No apps found" }
-        if updates.isEmpty { return failed.isEmpty ? "No new updates" : "Check incomplete" }
+        if updates.isEmpty { return incomplete ? "Check incomplete" : "No new updates" }
         return updates.count == 1 ? "1 update" : "\(updates.count) updates"
     }
     var subtitle: String {
         if scanning { return total == 0 ? "Looking for apps on this Mac" : "\(scanned) of \(total) apps scanned" }
+        if let checking { return items.first(where: { $0.id == checking })?.app.name ?? "Looking for changes" }
         if let active, let app = items.first(where: { $0.id == active }) { return "\(step) · \(app.app.name)" }
+        if !recovery.isEmpty { return "Check recovery copies in History" }
         if updates.isEmpty { return "\(checked) checked · \(items.count - checked) unchecked" }
         return [ready.isEmpty ? nil : "\(ready.count) ready", inUse.isEmpty ? nil : "\(inUse.count) in use",
                 elsewhere.isEmpty ? nil : "\(elsewhere.count) to finish elsewhere"].compactMap { $0 }.joined(separator: "  ·  ")
     }
 
-    init() {
-        prefs.register(defaults: ["hours": 6])
+    init(prefs: UserDefaults = .standard) {
+        self.prefs = prefs
+        prefs.register(defaults: ["hours": 6, "keepPrevious": true])
         hours = prefs.integer(forKey: "hours")
+        keepPrevious = prefs.bool(forKey: "keepPrevious")
+        recovery = prefs.dictionary(forKey: "recovery") as? [String: String] ?? [:]
         automatic = prefs.bool(forKey: "allowedChecks") && prefs.bool(forKey: "automatic")
         excluded = Set(prefs.stringArray(forKey: "excluded") ?? [])
-        skipped = prefs.dictionary(forKey: "skipped") as? [String: String] ?? [:]
+        // Earlier previews stored a single version string per installation.
+        skipped = (prefs.dictionary(forKey: "skipped") ?? [:]).compactMapValues { value in
+            if let legacy = value as? String { return [legacy] }
+            if let releases = value as? [String], !releases.isEmpty { return Set(releases) }
+            return nil
+        }
         history = (try? JSONDecoder().decode([Event].self, from: prefs.data(forKey: "events") ?? Data())) ?? []
     }
 
@@ -99,9 +154,12 @@ enum Page: String, CaseIterable {
         allowed = !AppLocation.isTransient && prefs.bool(forKey: "allowedChecks")
         welcome = !allowed
         refreshOpen()
-        if allowed { scan() }
+        if allowed { refreshVersions(); scan() }
         scheduler = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
-            Task { @MainActor in self?.tick() }
+            Task { @MainActor in
+                self?.refreshVersionsIfDue()
+                self?.refreshDisk(schedule: true)
+            }
         }
         scheduler?.tolerance = 10
         let center = NSWorkspace.shared.notificationCenter
@@ -109,11 +167,14 @@ enum Page: String, CaseIterable {
                       NSWorkspace.didWakeNotification] {
             center.addObserver(forName: event, object: nil, queue: .main) { [weak self] _ in
                 Task { @MainActor in
-                    try? await Task.sleep(for: .seconds(2))
                     self?.refreshOpen()
-                    self?.tick()
+                    self?.refreshDisk(delay: .seconds(2), schedule: true)
                 }
             }
+        }
+        NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification,
+                                               object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in self?.refreshDisk(delay: .milliseconds(300)) }
         }
     }
 
@@ -126,12 +187,14 @@ enum Page: String, CaseIterable {
     func dismissWelcome() {
         // A system dismissal or Quit cannot opt the user into network checks.
         // Terminate after the sheet has closed so it cannot block the quit.
-        if allowed { scan() }
+        if allowed { refreshVersions(); scan() }
         else if !quitting { NSApp.terminate(nil) }
     }
 
     func prepareToQuit() -> Task<Void, Never>? {
         quitting = true
+        localRefresh?.cancel()
+        archiveRefresh?.cancel()
         worker?.cancel()
         return worker
     }
@@ -140,14 +203,29 @@ enum Page: String, CaseIterable {
         openApps = Set(NSWorkspace.shared.runningApplications.compactMap(\.bundleIdentifier))
     }
     func isOpen(_ item: Finding) -> Bool { openApps.contains(item.app.bundleID) }
-    func isSkipped(_ item: Finding) -> Bool { item.isSkipped(version: skipped[item.id]) }
+    func isSkipped(_ item: Finding) -> Bool {
+        guard let key = item.release?.key else { return false }
+        return skipped[item.id]?.contains(key) == true
+    }
+
+    func skipRestoredRelease(_ saved: SavedVersion) {
+        skipped[saved.path, default: []].insert(saved.releaseKey)
+        pending.remove(saved.path)
+    }
+
     func skip(_ item: Finding) {
-        skipped[item.id] = isSkipped(item) ? nil : item.release?.key
+        guard items.contains(item), !queue.contains(item.id), recovery[item.id] == nil, let key = item.release?.key else { return }
+        if isSkipped(item) {
+            skipped[item.id]?.remove(key)
+            if skipped[item.id]?.isEmpty == true { skipped[item.id] = nil }
+        } else {
+            skipped[item.id, default: []].insert(key)
+        }
         pending.remove(item.id)
     }
     func whenClosed(_ item: Finding) {
         if pending.contains(item.id) { pending.remove(item.id) }
-        else { pending.insert(item.id) }
+        else if canCheck && items.contains(item) && item.permitsAuto && !isSkipped(item) { pending.insert(item.id) }
         tick()
     }
     func tick() {
@@ -169,38 +247,117 @@ enum Page: String, CaseIterable {
     func runScheduled() {
         guard canCheck else { return }
         let targets = items.filter { item in
-            item.shouldInstall(automatic: automatic, excluded: excluded.contains(item.id),
+            recovery[item.id] == nil && item.shouldInstall(automatic: automatic, excluded: excluded.contains(item.id),
                                explicitlyQueued: pending.contains(item.id), hasError: errors[item.id] != nil,
-                               running: isOpen(item), skipped: skipped[item.id])
+                               running: isOpen(item), skipped: isSkipped(item) ? item.release?.key : nil)
         }
         guard !targets.isEmpty else { return }
-        guard Finding.isFreshForScheduling(lastScan) else {
-            if hours > 0 { scan() }
-            else {
-                for item in targets {
-                    pending.remove(item.id)
-                    errors[item.id] = "This check expired. Check for updates again."
-                    retryOnScan.insert(item.id)
-                }
+        let fresh = targets.filter { isFresh($0) }
+        if fresh.count != targets.count {
+            if hours > 0 { scan(); return }
+            for item in targets where !isFresh(item) {
+                pending.remove(item.id)
+                errors[item.id] = "This check expired. Choose Check Again from the ••• menu."
+                retryOnScan.insert(item.id)
             }
-            return
         }
-        begin(targets, scheduled: true)
+        begin(fresh, scheduled: true)
     }
 
-    // A channel change refreshes only the catalog, without starting an update batch.
+    func isFresh(_ item: Finding) -> Bool {
+        Finding.isFreshForScheduling(checkedAt[item.id] ?? lastScan)
+    }
+
+    // Returning from another updater should be cheap and must not reset
+    // the network schedule. Coalesce relaunch, wake and activation events.
+    func refreshDisk(delay: Duration = .zero, schedule: Bool = false) {
+        guard canCheck else { return }
+        let shouldSchedule = wasScheduled || schedule
+        wasScheduled = shouldSchedule
+        localRefresh?.cancel()
+        localRefresh = Task {
+            try? await Task.sleep(for: delay)
+            guard !Task.isCancelled, canCheck else { return }
+            let before = items
+            let snapshot = await Task.detached(priority: .utility) { Inventory.apps() }.value
+            guard !Task.isCancelled, canCheck, items == before else { return }
+            refreshOpen()
+            let next = Scanner.reconcile(before, with: snapshot)
+            if next != before { apply(next) }
+            wasScheduled = false
+            if shouldSchedule { tick() }
+        }
+    }
+
+    private var wasScheduled = false
+
+    func refreshVersionsIfDue() {
+        guard allowed, !quitting, active == nil else { return }
+        if let lastPrune, Date().timeIntervalSince(lastPrune) < 3600,
+           !versions.contains(where: { $0.expires <= Date() }) { return }
+        refreshVersions()
+    }
+
+    private func refreshVersions() {
+        archiveRefresh?.cancel()
+        archiveRefresh = Task {
+            let recent = await Installer.previousVersions()
+            guard !Task.isCancelled else { return }
+            versions = recent
+            lastPrune = Date()
+        }
+    }
+
+    func apply(_ findings: [Finding], checkedPaths: Set<String> = [], lookupStarted: Date = Date()) {
+        let old = Dictionary(items.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let next = findings.map { original in
+            var item = original
+            if recovery[item.id] != nil { item.status = .failed("Check the recovery copy before continuing.") }
+            return item
+        }
+        let retained = Set(next.filter { old[$0.id] == $0 }.map(\.id))
+        checkedAt = checkedAt.filter { retained.contains($0.key) }
+        for item in next where checkedPaths.contains(item.id) && item.checked { checkedAt[item.id] = lookupStarted }
+        errors = errors.filter { key, _ in
+            retained.contains(key) && !(checkedPaths.contains(key) && retryOnScan.contains(key))
+        }
+        retryOnScan.formIntersection(errors.keys)
+        blocked.formIntersection(errors.keys)
+        // Approval applies only to the same installed bundle, download and review policy.
+        pending.formIntersection(next.filter { $0.permitsAuto && retained.contains($0.id) }.map(\.id))
+        items = next
+    }
+
+    // Recheck the whole Xcode group if the channel changed while a check was in flight.
     func refreshXcodeChannel() {
+        guard lastXcodePreviews != prefs.bool(forKey: "includeXcodePreviews"), canCheck,
+              let item = items.first(where: { $0.app.source == .xcode }) else { return }
+        recheck(item, silent: true)
+    }
+
+    func recheck(_ item: Finding, silent: Bool = false) {
+        guard canCheck, items.contains(item), recovery[item.id] == nil else { return }
         let previews = prefs.bool(forKey: "includeXcodePreviews")
-        guard allowed, !quitting, !scanning, lastXcodePreviews != previews else { return }
-        let xcodes = items.filter { $0.app.source == .xcode }.map(\.app)
-        guard !xcodes.isEmpty else { return }
-        lastXcodePreviews = previews
+        if item.app.source == .xcode { lastXcodePreviews = previews }
+        let before = items
+        checking = item.id
+        if !silent { notice = nil }
+        let startedAt = Date()
         Task {
-            let findings = await XcodeCatalog.findings(xcodes, previews: previews)
-            guard !quitting, !scanning, lastXcodePreviews == previews else { return }
-            for finding in findings {
-                if let index = items.firstIndex(where: { $0.app == finding.app }) { items[index] = finding }
+            let findings = await Scanner.recheck(item, in: before, includeXcodePreviews: previews)
+            checking = nil
+            guard !quitting else { return }
+            refreshOpen()
+            apply(findings, checkedPaths: [item.id], lookupStarted: startedAt)
+            if !silent {
+                if let result = items.first(where: { $0.id == item.id && $0.app.bundleID == item.app.bundleID }) {
+                    let message = result.release.map { "Update listed · \($0.version)" } ?? result.detail
+                    notice = Notice(message: "\(result.app.name) · \(message)", warning: failed.contains(result))
+                } else {
+                    notice = Notice(message: "\(item.app.name) is no longer installed here.")
+                }
             }
+            refreshXcodeChannel()
         }
     }
 
@@ -208,100 +365,192 @@ enum Page: String, CaseIterable {
         guard canCheck else { return }
         lastXcodePreviews = prefs.bool(forKey: "includeXcodePreviews")
         scanning = true
+        notice = nil
         scanned = 0
         total = 0
+        let startedAt = Date()
         Task {
             let findings = await Scanner.scan(includeXcodePreviews: lastXcodePreviews) { [weak self] count, total in
                 await self?.report(count, total)
             }
+            guard !quitting else { return }
             refreshOpen()
-            let old = items
-            items = findings
-            errors = errors.filter { key, _ in
-                guard !retryOnScan.contains(key), let target = findings.first(where: { $0.id == key })?.release else { return false }
-                return old.first(where: { $0.id == key })?.release?.key == target.key
-            }
-            retryOnScan.removeAll()
-            blocked.formIntersection(errors.keys)
-            // An On Quit approval covers only the exact app, download and review policy shown.
-            pending = pending.filter { key in
-                guard let next = findings.first(where: { $0.id == key }), next.permitsAuto else { return false }
-                return old.first(where: { $0.id == key }) == next
-            }
+            apply(findings, checkedPaths: Set(findings.map(\.id)), lookupStarted: startedAt)
             lastScan = Date()
             scanning = false
             refreshXcodeChannel()
             runScheduled()
         }
     }
+
     private func report(_ count: Int, _ total: Int) { self.scanned = count; self.total = total }
 
     func request(_ targets: [Finding], alwaysReview: Bool = false) {
-        guard canCheck, !targets.isEmpty else { return }
-        if alwaysReview || targets.count > 1 || targets.contains(where: { !$0.permitsAuto }) || history.isEmpty { review = targets }
-        else { begin(targets) }
+        guard canCheck, !targets.isEmpty, targets.allSatisfy({ items.contains($0) && $0.canInstall && !isSkipped($0) }) else { return }
+        if alwaysReview || targets.count > 1 || targets.contains(where: { !$0.permitsAuto }) || history.isEmpty {
+            review = targets
+        } else { begin(targets) }
     }
 
+    var finishingSwap: Bool { ["Installing", "Restoring", "Saving previous version"].contains(step) }
     func stop() {
+        guard !finishingSwap else { return }
         worker?.cancel()
-        if automatic { automatic = false }
+        if !restoring {
+            automatic = false
+            pending.removeAll()
+        }
+    }
+
+    private func finishWorker() {
+        active = nil
+        queue = []
+        worker = nil
+        autoInProgress = false
+        restoring = false
+        step = ""
+        refreshOpen()
+        guard !quitting else { return }
+        refreshVersions()
+        refreshXcodeChannel()
+        refreshDisk()
+    }
+
+    private func hold(_ item: Finding, _ error: RecoveryRequired) {
+        automatic = false
         pending.removeAll()
+        recovery[item.id] = error.folder
+        record(item, error.localizedDescription, success: false)
+        apply(items)
+    }
+
+    func acknowledgeRecovery(_ path: String) {
+        guard canCheck, recovery[path] != nil else { return }
+        recovery[path] = nil
+        errors[path] = nil
+        if let index = items.firstIndex(where: { $0.id == path }) {
+            items[index].status = .recheck("Check this app again before updating.")
+        }
     }
 
     func begin(_ targets: [Finding], scheduled: Bool = false) {
         guard canCheck, let first = targets.first else { return }
+        notice = nil
         queue = Set(targets.map(\.id))
         active = first.id
         step = "Preparing"
+        let archive = keepPrevious
         worker = Task {
-            defer { active = nil; queue = []; worker = nil; autoInProgress = false; refreshOpen() }
+            var completed = 0, failed = 0, omitted = 0
+            var backupIssue = false
+            defer {
+                let report = BatchResult(updated: completed, failed: failed, omitted: omitted,
+                                         stopped: Task.isCancelled, backupIssue: backupIssue)
+                notice = report.notice
+                finishWorker()
+            }
             for item in targets {
-                if Task.isCancelled || (scheduled && !Finding.isFreshForScheduling(lastScan)) { break }
-                if scheduled && (!item.permitsAuto || (!pending.contains(item.id) && (!automatic || excluded.contains(item.id)))) { continue }
-                if isSkipped(item) || !item.canInstall { continue }
+                if Task.isCancelled { break }
+                defer { queue.remove(item.id) }
+                guard items.contains(item), recovery[item.id] == nil, !isSkipped(item), item.canInstall else {
+                    omitted += 1
+                    continue
+                }
+                if scheduled && (!isFresh(item) || !item.permitsAuto || (!pending.contains(item.id) && (!automatic || excluded.contains(item.id)))) {
+                    omitted += 1
+                    continue
+                }
+                // An app can reopen between Review and its turn in a long batch.
+                guard !item.app.isRunning else { omitted += 1; continue }
                 autoInProgress = scheduled && !pending.contains(item.id)
                 active = item.id
                 pending.remove(item.id)
                 errors[item.id] = nil
+                retryOnScan.remove(item.id)
                 blocked.remove(item.id)
                 step = "Preparing"
                 do {
-                    try await Installer.install(item) { [weak self] status in await self?.progress(status) }
+                    let checked = scheduled ? (checkedAt[item.id] ?? lastScan) : nil
+                    let copy = try await Installer.install(item, keepPrevious: archive, scheduledCheck: checked) { [weak self] status in
+                        await self?.progress(status)
+                    }
                     let result = item.afterUpdate()
                     if let index = items.firstIndex(where: { $0.id == item.id }) { items[index] = result }
-                    if result.status == .current {
+                    if result.status == .current || result.needsCheck {
                         let sameVersion = item.app.version == result.app.version
                         let from = sameVersion ? "Build " + item.app.build : item.app.version
                         let to = sameVersion ? "Build " + result.app.build : result.app.version
-                        record(item, "\(from) → \(to)", success: true)
+                        if copy.note != nil && copy != .trashed { backupIssue = true }
+                        let detail = ["\(from) → \(to)", copy.note].compactMap { $0 }.joined(separator: " · ")
+                        record(item, detail, success: true)
+                        completed += 1
                     } else {
                         record(item, result.detail, success: false)
+                        failed += 1
                     }
-                } catch let recovery as RecoveryRequired {
-                    automatic = false
-                    pending.removeAll()
-                    let message = recovery.localizedDescription
-                    record(item, message, success: false)
-                    if let index = items.firstIndex(where: { $0.id == item.id }) {
-                        items[index].status = .failed("Check the recovery copy")
-                    }
-                    errors[item.id] = message
+                } catch let error as RecoveryRequired {
+                    hold(item, error)
+                    failed += 1
                     break
                 } catch {
                     if error is CancellationError || (Task.isCancelled && error is URLError) { break }
                     if error is URLError { retryOnScan.insert(item.id) }
                     if error is ReplacementDenied { blocked.insert(item.id) }
-                    // A system error can contain a signed URL or a temporary path.
-                    let message = (error as? HootUpKit.Issue)?.errorDescription
-                        ?? (error as? ReplacementDenied)?.errorDescription
-                        ?? (error is URLError ? "Download failed. Check your connection." : "Update failed. Check again or use the app’s updater.")
+                    let message = Self.message(error, fallback: "Update failed. Check again or use the app’s updater.")
                     errors[item.id] = message
                     record(item, message, success: false)
+                    failed += 1
                 }
-                queue.remove(item.id)
             }
         }
     }
+
+    func restore(_ saved: SavedVersion) {
+        guard canCheck, versions.contains(saved), saved.expires > Date(), recovery[saved.path] == nil,
+              let item = items.first(where: { saved.matches($0.app) }), !item.app.isRunning else {
+            notice = Notice(message: "Close the app and check its installed version again.", warning: true)
+            return
+        }
+        let previousSkip = skipped[saved.path]
+        // Persist before the exchange so a relaunch cannot silently undo a restore.
+        skipRestoredRelease(saved)
+        notice = nil
+        restoring = true
+        active = saved.path
+        queue = [saved.path]
+        step = "Checking installed app"
+        worker = Task {
+            defer { finishWorker() }
+            do {
+                let copy = try await Installer.restore(saved) { [weak self] status in await self?.progress(status) }
+                let message = "Restored \(saved.name) \(saved.label)"
+                record(item, [message, copy.note].compactMap { $0 }.joined(separator: " · "), success: true)
+                versions.removeAll { $0.id == saved.id }
+                let snapshot = await Task.detached { Inventory.apps() }.value
+                apply(Scanner.reconcile(items, with: snapshot))
+                notice = Notice(message: "\(message). Skipping \(saved.installedLabel).", warning: copy != .trashed, history: true)
+            } catch let error as RecoveryRequired {
+                hold(item, error)
+                notice = Notice(message: "Review \(saved.name)’s recovery copy.", warning: true, history: true)
+            } catch {
+                skipped[saved.path] = previousSkip
+                if error is CancellationError {
+                    notice = Notice(message: "Restore cancelled.")
+                } else {
+                    let detail = Self.message(error, fallback: "Couldn’t restore this version. Check the installed app.")
+                    record(item, detail, success: false)
+                    notice = Notice(message: detail, warning: true, history: true)
+                }
+            }
+        }
+    }
+
+    private static func message(_ error: Error, fallback: String) -> String {
+        // A system error can contain a signed URL or a temporary path.
+        (error as? HootUpKit.Issue)?.errorDescription ?? (error as? ReplacementDenied)?.errorDescription
+            ?? (error is URLError ? "Download failed. Check your connection." : fallback)
+    }
+
     private func progress(_ text: String) { step = text }
     private func record(_ item: Finding, _ message: String, success: Bool) {
         history.insert(Event(id: UUID(), time: Date(), path: item.id, name: item.app.name, note: message, success: success), at: 0)
@@ -316,6 +565,7 @@ enum Page: String, CaseIterable {
         item.app.source.rawValue.localizedCaseInsensitiveContains(query)
     }
     func open(_ item: Finding) {
+        guard recovery[item.id] == nil, items.contains(item) else { return }
         let target: URL
         switch item.app.source {
         case .store: target = URL(string: "macappstore://showUpdatesPage")!

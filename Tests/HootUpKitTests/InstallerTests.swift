@@ -56,12 +56,14 @@ private func fixture(_ root: URL, name: String, version: String, build: String) 
     let next = try fixture(root, name: "New", version: "2", build: "2")
     let backups = root.appendingPathComponent("Backups")
     var confirmed = [URL]()
-    try Installer.commit(next.url, to: old.url, backups: backups, recheck: {}, confirm: { url in
+    let displaced = try Installer.commit(next.url, to: old.url, backups: backups, recheck: {}, confirm: { url in
         confirmed.append(url)
         #expect(Inventory.inspect(url)?.version == "2")
-    }, trash: { _ in
+    })
+    let outcome = try Installer.retire(displaced, save: nil, confirm: {}, trash: { _ in
         throw HootUpKit.Issue("Trash unavailable")
     })
+    #expect(outcome == .retained(displaced.deletingLastPathComponent().lastPathComponent))
     #expect(Inventory.inspect(old.url)?.version == "2")
     let folder = try #require(Inventory.contents(backups).first)
     let backup = folder.appendingPathComponent("Old.app")
@@ -77,9 +79,9 @@ private func fixture(_ root: URL, name: String, version: String, build: String) 
     let next = try fixture(root, name: "New", version: "2", build: "2")
     let backups = root.appendingPathComponent("Backups")
     #expect(throws: HootUpKit.Issue.self) {
-        try Installer.commit(next.url, to: old.url, backups: backups, recheck: {
+        _ = try Installer.commit(next.url, to: old.url, backups: backups, recheck: {
             throw HootUpKit.Issue("App reopened")
-        }, confirm: { _ in }, trash: { _ in Testing.Issue.record("Unexpected trash operation") })
+        }, confirm: { _ in })
     }
     #expect(Inventory.inspect(old.url)?.version == "1")
     #expect(Inventory.contents(backups).isEmpty)
@@ -92,9 +94,9 @@ private func fixture(_ root: URL, name: String, version: String, build: String) 
     let next = try fixture(root, name: "New", version: "2", build: "2")
     let backups = root.appendingPathComponent("Backups")
     #expect(throws: HootUpKit.Issue.self) {
-        try Installer.commit(next.url, to: old.url, backups: backups, recheck: {}, confirm: { _ in
+        _ = try Installer.commit(next.url, to: old.url, backups: backups, recheck: {}, confirm: { _ in
             throw HootUpKit.Issue("Candidate could not be verified")
-        }, trash: { _ in Testing.Issue.record("Unexpected trash operation") })
+        })
     }
     #expect(Inventory.inspect(old.url)?.version == "1")
     #expect(Inventory.contents(backups).isEmpty)
@@ -107,9 +109,9 @@ private func fixture(_ root: URL, name: String, version: String, build: String) 
     let next = try fixture(root, name: "New", version: "2", build: "2")
     let backups = root.appendingPathComponent("Backups")
     #expect(throws: RecoveryRequired.self) {
-        try Installer.commit(next.url, to: old.url, backups: backups, recheck: {}, confirm: { url in
+        _ = try Installer.commit(next.url, to: old.url, backups: backups, recheck: {}, confirm: { url in
             if url.path == old.url.path { throw HootUpKit.Issue("Destination unverifiable") }
-        }, trash: { _ in Testing.Issue.record("Unexpected trash operation") })
+        })
     }
     #expect(Inventory.inspect(old.url)?.version == "2")
     let folder = try #require(Inventory.contents(backups).first)
@@ -123,12 +125,12 @@ private func fixture(_ root: URL, name: String, version: String, build: String) 
     let next = try fixture(root, name: "New", version: "2", build: "2")
     let backups = root.appendingPathComponent("Backups")
     #expect(throws: HootUpKit.Issue.self) {
-        try Installer.commit(next.url, to: old.url, backups: backups, recheck: {
+        _ = try Installer.commit(next.url, to: old.url, backups: backups, recheck: {
             let folder = try #require(Inventory.contents(backups).first)
             let staged = folder.appendingPathComponent("Old.app")
             try files.moveItem(at: staged, to: next.url)
             try files.copyItem(at: next.url, to: staged)
-        }, confirm: { _ in }, trash: { _ in Testing.Issue.record("Unexpected trash operation") })
+        }, confirm: { _ in })
     }
     #expect(Inventory.inspect(old.url)?.version == "1")
 }

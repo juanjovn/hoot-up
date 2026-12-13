@@ -136,17 +136,19 @@ struct Summary: View {
                     .contentTransition(.numericText())
                     .animation(reduceMotion ? nil : .smooth(duration: 0.26), value: model.title)
                 Text(inverted && !model.busy ? model.title + " · " + String(model.ready.count) + " ready" : model.subtitle)
-                    .font(.system(size: 13, weight: .medium))
+                    .font(.system(size: 13, weight: .medium)).minimumScaleFactor(0.82)
                     .foregroundStyle(.primary.opacity(0.76)).lineLimit(1)
                 Group {
                     if model.scanning {
                         ProgressView(value: Double(model.scanned), total: Double(max(1, model.total)))
                             .frame(width: 182, height: 32)
+                    } else if model.checking != nil {
+                        ProgressView().controlSize(.small).frame(height: 32)
                     } else if model.active != nil {
                         HStack(spacing: 12) {
                             ProgressView().controlSize(.small)
-                            Button("Stop") { model.stop() }.disabled(model.step == "Installing")
-                                .help("Stop updates and turn off automatic installs")
+                            Button(model.restoring ? "Cancel" : "Stop") { model.stop() }.disabled(model.finishingSwap)
+                                .help(model.restoring ? "Cancel this restore" : "Stop updates and turn off automatic installs")
                         }
                     } else if !targets.isEmpty {
                         Button {

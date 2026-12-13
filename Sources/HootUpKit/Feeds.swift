@@ -117,7 +117,11 @@ enum Sparkle {
                 best = (numeric, release)
             }
         }
-        if let best { return .update(best.release) }
+        if let best {
+            var release = best.release
+            if let requiresIntermediate, requiresIntermediate.build > best.build { release.intermediate = true }
+            return .update(release)
+        }
         if let requiresIntermediate { return .update(requiresIntermediate.release) }
         guard sawStable else { throw Issue("No compatible stable release found") }
         return .current
@@ -127,7 +131,7 @@ enum Sparkle {
 enum Catalog {
     // Match by bundle identity, never by a fuzzy title. Some tools require their own installers.
     static let entries = [
-        "com.google.Chrome": "google-chrome", "com.anthropic.claudefordesktop": "claude",
+        "com.anthropic.claudefordesktop": "claude",
         "com.hnc.Discord": "discord", "com.figma.Desktop": "figma",
         "com.docker.docker": "docker-desktop", "ru.keepcoder.Telegram": "telegram",
         "com.mitchellh.ghostty": "ghostty", "com.openai.codex": "chatgpt",
@@ -141,15 +145,21 @@ enum Catalog {
     ]
 
     static func check(_ data: Data, token: String, app: LocalApp) throws -> Status {
+        guard app.bundleID != ChromeReleases.bundleID else {
+            return .managed("Check Chrome → About Google Chrome")
+        }
         guard let m = try JSONSerialization.jsonObject(with: data) as? [String: Any],
               m["token"] as? String == token, m["tap"] as? String == "homebrew/cask",
               m["disabled"] as? Bool != true, let full = m["version"] as? String else {
             throw Issue("Cask unavailable")
         }
-        let version = String(full.prefix(while: { $0 != "," && $0 != "_" }))
-        guard let installed = Version(app.version), let latest = Version(version) else {
+        // Casks can include a numeric revision or build. Don't truncate a
+        // prerelease label to an apparently stable, auto-installable version.
+        guard full.utf8.count <= 256, let match = full.wholeMatch(of: /([0-9]+(?:\.[0-9]+)*)(?:_[0-9]+)?(?:,[0-9]+(?:\.[0-9]+)*)?/),
+              let installed = Version(app.version), let latest = Version(String(match.1)) else {
             return .managed("Check this build in \(app.source == .brew ? "Homebrew" : "the app")")
         }
+        let version = String(match.1)
         guard latest > installed else { return .current }
         if let minimum = ((m["depends_on"] as? [String: Any])?["macos"] as? [String: [String]])?[">="]?.first,
            let min = Version(minimum), min > .system { return .managed("Requires macOS \(minimum)") }
@@ -171,7 +181,7 @@ enum Catalog {
         }
         #endif
         return .update(Release(version: version, build: nil, notes: nil, file: file,
-                               manualReason: file != nil ? nil : app.source == .brew ? "Managed by Homebrew" : "Use the app’s own updater"))
+                               manualReason: file != nil ? nil : app.source == .brew ? "Managed by Homebrew" : "Listed in the catalog. Check availability in the app."))
     }
 }
 

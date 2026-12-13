@@ -27,7 +27,11 @@ struct HootUpApp: App {
     var body: some Scene {
         Window("Hoot-Up", id: "main") {
             MainView(model: library)
-                .onAppear { delegate.library = library; library.start() }
+                .onAppear {
+                    delegate.library = library
+                    library.start()
+                    library.refreshDisk()
+                }
         }
         .defaultSize(width: 650, height: 740)
         .windowStyle(.hiddenTitleBar)

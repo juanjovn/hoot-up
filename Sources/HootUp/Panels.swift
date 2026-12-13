@@ -49,7 +49,23 @@ struct Preferences: View {
                         Button("Reset \(model.excluded.count) Exclusions") { model.excluded.removeAll() }
                     }
                     if !model.skipped.isEmpty {
-                        Button("Restore Skipped Versions") { model.skipped.removeAll() }
+                        Button("Unskip All Versions") { model.skipped.removeAll() }.disabled(model.restoring)
+                    }
+                }
+                Section("Previous versions") {
+                    Toggle("Keep the last version for 7 days", isOn: $model.keepPrevious)
+                        .disabled(model.active != nil)
+                    Text(model.keepPrevious
+                         ? "Hoot-Up saves one compressed copy per app it updates. Restore it from History. If saving fails, the old copy goes to Trash."
+                         : "Future updates move the previous app to Trash. Existing archives will expire on schedule.")
+                        .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    if !model.versions.isEmpty {
+                        let size = model.versions.reduce(Int64.zero) { $0 + $1.size }
+                        Button("View in History · \(ByteCountFormatter.string(fromByteCount: size, countStyle: .file))") {
+                            model.query = ""
+                            model.page = .history
+                            dismiss()
+                        }
                     }
                 }
                 Section("Xcode") {
@@ -64,7 +80,7 @@ struct Preferences: View {
                     Button("Open App Store") { NSWorkspace.shared.open(URL(string: "macappstore://showUpdatesPage")!) }
                 }
                 Section("Privacy") {
-                    Text("Checks contact publishers, Apple for App Store IDs, Homebrew for catalog entries and Xcode Releases when Xcode is installed. History stays on this Mac.")
+                    Text("Checks contact publishers, Apple for App Store IDs and Homebrew for catalog entries. Hoot-Up checks Google’s Mac rollout for Chrome and Xcode Releases for Xcode when installed. History and saved versions stay on this Mac.")
                         .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
             }.formStyle(.grouped)
@@ -102,7 +118,9 @@ struct Review: View {
         let duplicates = duplicateNames
         VStack(alignment: .leading, spacing: 14) {
             Text("Review updates").font(.title.bold())
-            Text("Hoot-Up verifies each download and moves the previous app to Trash. Running apps stay open and are skipped.")
+            Text(model.keepPrevious
+                 ? "Hoot-Up verifies downloads and skips open apps. It saves one previous version per app for 7 days in History, with Trash as a fallback."
+                 : "Hoot-Up verifies downloads, skips open apps and moves each previous version to Trash.")
                 .fixedSize(horizontal: false, vertical: true).foregroundStyle(.secondary)
             ScrollView {
                 VStack(spacing: 0) {

@@ -32,9 +32,11 @@ private func fullRelease(_ version: String, rules: String = "") -> String {
     for items in [patch + upgrade, upgrade + patch] {
         let next = try checkFeed(items)
         #expect(next.release?.version == "1.9")
+        #expect(next.release?.intermediate == true)
         #expect(next.permitsAuto)
         let afterPatch = try checkFeed(items, installed: "1.9")
         #expect(afterPatch.release?.version == "2.0")
+        #expect(afterPatch.release?.intermediate == false)
         #expect(afterPatch.canInstall && !afterPatch.permitsAuto)
     }
     let unavailable = try checkFeed(upgrade)

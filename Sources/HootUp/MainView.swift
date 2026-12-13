@@ -5,6 +5,7 @@ struct MainView: View {
     @Bindable var model: Library
     @State private var filter: Source?
     @State private var coverage = false
+    @State private var confirmClear = false
 
     private var visibleReady: [Finding] {
         model.ready.filter {
@@ -17,6 +18,31 @@ struct MainView: View {
         VStack(spacing: 0) {
             Summary(model: model, targets: visibleReady)
             AppNavigation(model: model, filter: $filter)
+            if !model.recovery.isEmpty && model.page != .history {
+                HStack {
+                    Label("An app needs a recovery check.", systemImage: "exclamationmark.triangle.fill")
+                    Spacer()
+                    Button("Review in History") { model.query = ""; model.page = .history }.buttonStyle(.link)
+                }
+                .padding(10).background(.orange.opacity(0.13), in: RoundedRectangle(cornerRadius: 12))
+                .padding(.horizontal, 22).padding(.bottom, 4)
+            } else if let notice = model.notice {
+                HStack(spacing: 9) {
+                    Image(systemName: notice.warning ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
+                        .foregroundStyle(notice.warning ? Color.orange : Color.green)
+                    Text(notice.message).fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 0)
+                    if notice.history && model.page != .history {
+                        Button("View History") { model.page = .history; model.notice = nil }.buttonStyle(.link)
+                    }
+                    Button { model.notice = nil } label: {
+                        Image(systemName: "xmark").frame(width: 20, height: 20)
+                    }.buttonStyle(.plain).foregroundStyle(.secondary).accessibilityLabel("Dismiss")
+                }
+                .font(.callout.weight(.medium)).padding(.horizontal, 12).padding(.vertical, 7)
+                .background(.secondary.opacity(0.09), in: RoundedRectangle(cornerRadius: 12))
+                .padding(.horizontal, 22).padding(.bottom, 4)
+            }
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     switch model.page {
@@ -32,7 +58,7 @@ struct MainView: View {
             HStack(spacing: 8) {
                 Button { coverage.toggle() } label: {
                     HStack(spacing: 6) {
-                        Image(systemName: model.failed.isEmpty ? "clock" : "exclamationmark.triangle")
+                        Image(systemName: model.incomplete ? "exclamationmark.triangle" : "clock")
                         if let date = model.lastScan {
                             Text("Checked \(model.checked) of \(model.items.count) apps")
                             Text("·")
@@ -46,7 +72,7 @@ struct MainView: View {
                 Spacer()
                 Toggle("Auto-update", isOn: Binding(get: { model.automatic }, set: { model.setAuto($0) }))
                     .toggleStyle(.switch).controlSize(.small).font(.callout.weight(.medium))
-                    .disabled(AppLocation.isTransient)
+                    .disabled(AppLocation.isTransient || model.restoring)
                     .help("Automatically update eligible apps after they close")
             }.padding(.horizontal, 25).frame(height: 44).background(.bar)
         }
@@ -58,7 +84,21 @@ struct MainView: View {
         .sheet(isPresented: $model.welcome, onDismiss: { model.dismissWelcome() }) {
             Welcome(onContinue: { model.allowChecks() })
         }
-        .sheet(isPresented: $model.settings, onDismiss: { model.refreshXcodeChannel() }) { Preferences(model: model) }
+        .sheet(isPresented: $model.settings, onDismiss: {
+            model.refreshXcodeChannel()
+            model.refreshDisk()
+        }) { Preferences(model: model) }
+        .alert("Restore \(model.restoreChoice?.name ?? "app")?", isPresented: Binding(
+            get: { model.restoreChoice != nil }, set: { if !$0 { model.restoreChoice = nil } }
+        ), presenting: model.restoreChoice) { saved in
+            Button("Restore", role: .destructive) {
+                model.restoreChoice = nil
+                model.restore(saved)
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: { saved in
+            Text("Replace \(saved.installedLabel) with \(saved.label) at \((saved.path as NSString).abbreviatingWithTildeInPath)? Hoot-Up will move the newer copy to Trash and skip that release. Older versions can lack security fixes or be unable to read newer data. Your app data won’t be restored.")
+        }
         .alert("Turn on automatic updates?", isPresented: $model.confirmAuto) {
             Button("Turn On") { model.confirmAuto = false; model.automatic = true; model.runScheduled() }
             Button("Cancel", role: .cancel) {}
@@ -72,21 +112,22 @@ struct MainView: View {
 
     @ViewBuilder private var updates: some View {
         let failures = model.failed.filter(model.matches)
+        let changed = model.needsCheck.filter(model.matches)
         let any = model.updates.contains(where: model.matches)
         if any {
             rows("Ready to update", model.ready.filter(model.matches))
             rows("In use", model.inUse.filter(model.matches))
             let elsewhere = model.elsewhere.filter(model.matches)
-            rows("Finish elsewhere", elsewhere, explanation: "Use the linked store, developer or package manager. Hoot-Up leaves these updates out of batches.")
-        } else if model.query.isEmpty {
+            rows("Finish elsewhere", elsewhere, explanation: "Update these apps at the source. Hoot-Up checks the installed version when you return.")
+        } else if model.query.isEmpty && changed.isEmpty && failures.isEmpty && model.recovery.isEmpty {
             if model.scanning {
                 empty("Looking for updates", icon: "magnifyingglass", detail: "Checking each app’s update source.")
             } else {
-                empty(model.failed.isEmpty ? "Nothing waiting" : "Some checks failed",
-                      icon: model.failed.isEmpty ? "checkmark.circle" : "wifi.exclamationmark",
+                empty("Nothing waiting", icon: "checkmark.circle",
                       detail: "Open All Apps to see what was checked, skipped, or managed elsewhere.")
             }
-        } else if failures.isEmpty { noResults }
+        } else if failures.isEmpty && changed.isEmpty && !model.query.isEmpty { noResults }
+        rows("Check again", changed)
         rows("Couldn’t check", failures)
     }
 
@@ -98,15 +139,36 @@ struct MainView: View {
 
     @ViewBuilder private var history: some View {
         let events = model.history.filter { model.query.isEmpty || $0.name.localizedCaseInsensitiveContains(model.query) }
-        if events.isEmpty {
+        let backups = model.versions.filter { model.query.isEmpty || $0.name.localizedCaseInsensitiveContains(model.query) }
+        let holds = model.recovery.keys.sorted().filter { model.query.isEmpty || URL(fileURLWithPath: $0).lastPathComponent.localizedCaseInsensitiveContains(model.query) }
+        if !holds.isEmpty {
+            section("Recovery needed", count: holds.count)
+            ForEach(holds, id: \.self) { path in
+                RecoveryRow(model: model, path: path)
+            }
+        }
+        if !backups.isEmpty {
+            section("Previous versions", count: backups.count)
+            ForEach(backups) { saved in
+                PreviousRow(model: model, saved: saved)
+            }
+        }
+        if events.isEmpty && backups.isEmpty && holds.isEmpty {
             if model.query.isEmpty {
                 empty("No updates yet", icon: "clock.arrow.circlepath", detail: "Apps you update with Hoot-Up will appear here.")
             } else { noResults }
-        } else {
+        } else if !events.isEmpty {
             HStack {
                 section("Recent attempts", count: events.count)
                 Spacer()
-                Button("Clear History") { model.clearHistory() }.buttonStyle(.link)
+                Button("Clear All Attempts…") { confirmClear = true }.buttonStyle(.link)
+                    .help("Clear the log and keep saved versions").disabled(model.busy)
+                    .alert("Clear all attempts?", isPresented: $confirmClear) {
+                        Button("Clear All", role: .destructive) { model.clearHistory() }
+                        Button("Cancel", role: .cancel) {}
+                    } message: {
+                        Text("This clears the log for all apps, including hidden results. Saved versions and recovery copies stay on this Mac.")
+                    }
             }
             ForEach(events) { event in
                 HStack(spacing: 11) {
@@ -202,18 +264,18 @@ struct AppRow: View {
                         Image(systemName: "arrow.forward").font(.system(size: 10, weight: .medium)).foregroundStyle(.secondary)
                         Text(app.source != .xcode && release.version == app.version ? "Build " + (release.build ?? release.version) : release.version)
                             .foregroundStyle(Color.accentColor).fontWeight(.medium)
-                    } else if item.status != .current {
-                        Text("·").foregroundStyle(.secondary)
-                        Text(item.detail).foregroundStyle(.secondary)
                     }
-                }.font(.callout).monospacedDigit().lineLimit(1).help(item.detail)
+                }.font(.callout).monospacedDigit().lineLimit(1).minimumScaleFactor(0.84).help(item.detail)
                 if hasOtherCopy {
                     Text((item.id as NSString).abbreviatingWithTildeInPath)
                         .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
-                if item.release != nil && !item.canInstall {
+                if item.status != .current && !item.canInstall {
                     Text(item.detail).font(.callout).foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
+                }
+                if item.release?.intermediate == true {
+                    Text("Required before the next release").font(.callout).foregroundStyle(.secondary)
                 }
                 if let error {
                     Text(error).font(.callout).foregroundStyle(.primary).fixedSize(horizontal: false, vertical: true)
@@ -224,9 +286,9 @@ struct AppRow: View {
                 }
             }
             Spacer(minLength: 0)
-            if item.release != nil || item.status == .current {
+            if item.release != nil || item.status == .current || app.source == .chrome {
                 Text(app.source == .catalog ? "Catalog" : app.source.rawValue)
-                    .font(.callout).foregroundStyle(.secondary).help(app.source.rawValue)
+                    .font(.callout).lineLimit(1).foregroundStyle(.secondary).help(app.source.rawValue)
             }
             actions.frame(minWidth: 88, alignment: .trailing)
             Menu { options } label: {
@@ -242,8 +304,12 @@ struct AppRow: View {
     }
 
     @ViewBuilder private var actions: some View {
-        if item.id == model.active {
-            HStack { ProgressView().controlSize(.small); Text(model.step).font(.callout) }
+        if item.id == model.active || item.id == model.checking {
+            ProgressView().controlSize(.small).accessibilityLabel(model.checking != nil ? "Checking" : model.step)
+        } else if model.recovery[item.id] != nil {
+            Button("Review…") { model.query = ""; model.page = .history }
+        } else if item.needsCheck || model.failed.contains(item) {
+            Button("Check Again") { model.recheck(item) }.disabled(!model.canCheck)
         } else if model.queue.contains(item.id) {
             Text("Queued").foregroundStyle(.secondary)
         } else if model.isSkipped(item) {
@@ -264,6 +330,7 @@ struct AppRow: View {
                     Text("Quit to review").font(.callout).foregroundStyle(.secondary)
                 } else {
                     Button("On Quit") { model.whenClosed(item) }
+                        .disabled(!model.canCheck)
                         .help("Update when you quit \(app.name) in this session")
                         .accessibilityLabel("Update \(app.name) on quit")
                 }
@@ -294,26 +361,32 @@ struct AppRow: View {
                 copied = true
             }
         } else {
-            Button(app.source == .store ? "App Store ↗" : app.source == .setapp ? "Setapp ↗" : "Open ↗") { model.open(item) }
-                .help(item.detail)
+            Button(app.source == .store ? "App Store ↗" : app.source == .setapp ? "Setapp ↗" : app.source == .chrome ? "Chrome ↗" : "Open ↗") { model.open(item) }
+                .help(app.source == .chrome ? "In Chrome, choose Chrome → About Google Chrome." : item.detail)
         }
     }
 
     @ViewBuilder private var options: some View {
+        if model.recovery[item.id] == nil {
+            Button("Check Again") { model.recheck(item) }.disabled(!model.canCheck)
+        }
         if let release = item.release {
             if let url = release.notes {
                 Button(app.source == .store ? "View in App Store" : "Release Notes") { NSWorkspace.shared.open(url) }
             }
-            Button(model.isSkipped(item) ? "Restore This Version" : "Skip This Version") { model.skip(item) }
+            Button(model.isSkipped(item) ? "Unskip This Version" : "Skip This Version") { model.skip(item) }
                 .disabled(model.queue.contains(item.id))
             Divider()
         }
-        if app.source == .catalog || app.source == .sparkle {
+        if (app.source == .catalog || app.source == .sparkle) && (item.release == nil || item.canInstall) && model.recovery[item.id] == nil {
             Button(excluded ? "Allow Automatic Updates" : "Exclude from Automatic Updates") {
                 if excluded { model.excluded.remove(item.id) } else { model.excluded.insert(item.id) }
             }.disabled(model.active == item.id)
         }
-        Button("Open \(app.name)") { NSWorkspace.shared.open(app.url) }
+        if model.recovery[item.id] == nil {
+            Button("Open \(app.name)") { NSWorkspace.shared.open(app.url) }
+                .disabled(model.queue.contains(item.id))
+        }
         Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([app.url]) }
     }
 }

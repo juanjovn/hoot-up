@@ -33,6 +33,8 @@ After Apple accepts the submission, staple and validate the DMG, regenerate its 
 ## Test a change
 
 - Use local fixtures with example domains and temporary directories. The unit tests do not contact publishers or change installed software.
+- For refresh changes, cover a staged rollout, a self-update during lookup and a changed download after **On Quit** approval. Check that refreshing one app leaves other offers and the global schedule alone.
+- For recovery changes, use two signed versions of a disposable app. Check a full update and restore, refusal after a changed installation, skip persistence, archive expiry and a failed cleanup. Keep real Applications folders and Trash out of the test.
 - `swift run Check` performs real update lookups. `swift run Check --verify "App Name"` can also download a supported update and try the exchange on a temporary copy. Check the final output for a verification result. These commands print installed names and versions. Remove identifying information before sharing output.
 - For catalog entries, provide the exact bundle ID, the official cask and tests for mismatched identity or artifacts. Keep the vendor’s update requirements intact. Unsupported downloads should get a clear handoff.
 - When testing the installer, use a disposable copy. Verify that only the matching image offers Eject on the first launch from Applications. Check Keep Mounted, a second launch and a launch directly from the image.

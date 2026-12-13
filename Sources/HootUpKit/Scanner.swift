@@ -5,6 +5,7 @@ final class HTTPS: NSObject, URLSessionDownloadDelegate {
         case xcode = "xcodereleases.com"
         case apple = "itunes.apple.com"
         case homebrew = "formulae.brew.sh"
+        case chrome = "versionhistory.googleapis.com"
     }
 
     static let maxArchiveSize: Int64 = 2_000_000_000
@@ -87,14 +88,19 @@ final class HTTPS: NSObject, URLSessionDownloadDelegate {
 
 public enum Scanner {
     private static func check(_ app: LocalApp) async throws -> Status {
+        if app.bundleID == ChromeReleases.bundleID && (app.source == .brew || app.source == .chrome) {
+            let data = try await HTTPS.metadata(ChromeReleases.endpoint, lookup: .chrome)
+            return try ChromeReleases.check(data, app: app)
+        }
         switch app.source {
+        case .chrome: return .managed("Check in Chrome")
         case .sparkle, .brew:
             if let url = app.feed {
                 let status = try Sparkle.check(try await HTTPS.metadata(url), app: app)
                 if app.source == .brew, case .update(let r) = status {
                     return .update(Release(version: r.version, build: r.build, notes: r.notes, file: nil,
                                            manualReason: "Managed by Homebrew", manualOnly: true,
-                                           usesBuildAsVersion: r.usesBuildAsVersion))
+                                           usesBuildAsVersion: r.usesBuildAsVersion, intermediate: r.intermediate))
                 }
                 return status
             }
@@ -166,7 +172,59 @@ public enum Scanner {
 
     public static func scan(includeXcodePreviews: Bool = false,
                             progress: @Sendable (Int, Int) async -> Void = { _, _ in }) async -> [Finding] {
+        let first = await lookup(Inventory.apps(), includeXcodePreviews: includeXcodePreviews, progress: progress)
+        // A publisher may finish an update while other sources are still responding.
+        // Retry only the changed apps, at most once.
+        let current = reconcile(first, with: Inventory.apps())
+        let changed = current.filter(\.needsCheck).map(\.app)
+        guard !changed.isEmpty, !Task.isCancelled else { return current }
+        let fresh = await lookup(changed, includeXcodePreviews: includeXcodePreviews)
+        return reconcile(current.filter { !$0.needsCheck } + fresh, with: Inventory.apps())
+    }
+
+    /// A user-initiated recheck does not reset the schedule or start a batch.
+    public static func recheck(_ item: Finding, in previous: [Finding], includeXcodePreviews: Bool) async -> [Finding] {
         let apps = Inventory.apps()
+        let group = apps.filter { item.app.source == .xcode ? $0.source == .xcode : $0.id == item.id && $0.bundleID == item.app.bundleID }
+        let refreshed = await lookup(group, includeXcodePreviews: includeXcodePreviews)
+        let paths = Set(group.map(\.id))
+        let unaffected = previous.filter {
+            !paths.contains($0.id) && !(item.app.source == .xcode && $0.app.source == .xcode)
+        }
+        return reconcile(unaffected + refreshed, with: Inventory.apps())
+    }
+
+    /// Disk-only refresh. Never reuse download or queue approvals for a changed bundle.
+    public static func reconcile(_ previous: [Finding], with apps: [LocalApp]) -> [Finding] {
+        let byPath = Dictionary(previous.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let xcodesChanged = previous.filter { $0.app.source == .xcode }.map(\.app).sorted { $0.id < $1.id }
+            != apps.filter { $0.source == .xcode }.sorted { $0.id < $1.id }
+        return apps.map { app in
+            let stale = Finding(app: app, status: .recheck("App changed since the last check"))
+            if app.source == .xcode, xcodesChanged { return stale }
+            guard let old = byPath[app.id] else {
+                return Finding(app: app, status: .recheck("New app"))
+            }
+            if old.app == app { return old }
+            guard app.bundleID == old.app.bundleID, app.source == old.app.source, app.cask == old.app.cask,
+                  app.feed == old.app.feed, app.wrapped == old.app.wrapped,
+                  let target = old.release, !target.intermediate, !target.usesBuildAsVersion,
+                  let installed = Version(app.version), let wanted = Version(target.version) else { return stale }
+            if installed == wanted, target.build == nil || app.build == target.build {
+                return Finding(app: app, status: .current)
+            }
+            // A partial handoff is still useful if it has no installable payload.
+            if target.file == nil, target.build == nil, installed < wanted,
+               let before = Version(old.app.version), installed > before,
+               app.source == .store || app.source == .catalog || app.source == .brew {
+                return Finding(app: app, status: old.status)
+            }
+            return stale
+        }
+    }
+
+    private static func lookup(_ apps: [LocalApp], includeXcodePreviews: Bool,
+                               progress: @Sendable (Int, Int) async -> Void = { _, _ in }) async -> [Finding] {
         let storeGroups = storeBatches(apps)
         let xcodes = apps.filter { $0.source == .xcode }
         var batches = apps.filter { $0.source != .store && $0.source != .xcode }.map { [$0] } + storeGroups.batches
@@ -184,7 +242,8 @@ public enum Scanner {
                         let status = try await check(app)
                         if case let .update(r) = status, r.file != nil, !Installer.canReplace(app) {
                             let manual = Release(version: r.version, build: r.build, notes: r.notes, file: nil,
-                                                 manualReason: "Protected location. Use the app’s updater.")
+                                                 manualReason: "Protected location. Use the app’s updater.",
+                                                 usesBuildAsVersion: r.usesBuildAsVersion, intermediate: r.intermediate)
                             return [Finding(app: app, status: .update(manual))]
                         }
                         return [Finding(app: app, status: status)]

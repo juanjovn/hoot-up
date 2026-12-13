@@ -171,9 +171,9 @@ private func entry(_ build: Int, _ version: String = "1.3", _ info: String = "",
     try PropertyListEncoder().encode(info).write(to: contents.appendingPathComponent("Info.plist"))
     let app = try #require(Inventory.inspect(bundle))
     #expect(app.source == .catalog)
-    func check(_ name: String, digest: String) throws -> Finding {
+    func check(_ name: String, digest: String, version: String = "1.3.4") throws -> Finding {
         let data = Data("""
-        {"token":"figma","tap":"homebrew/cask","version":"1.3.4","url":"https://example.com/release.zip",
+        {"token":"figma","tap":"homebrew/cask","version":"\(version)","url":"https://example.com/release.zip",
         "sha256":"\(digest)","artifacts":[{"app":["\(name).app"]}]}
         """.utf8)
         return Finding(app: app, status: try Catalog.check(data, token: "figma", app: app))
@@ -183,6 +183,12 @@ private func entry(_ build: Int, _ version: String = "1.3", _ info: String = "",
     #expect(try check("Figma", digest: digest).canInstall)
     #endif
     #expect(try !check("Figma", digest: "no_check").canInstall)
+    for version in ["1.3_beta1", "1.3,rc1", "1.3_1_preview", "1.3-alpha.1", "1.3,..", "1.3,1."] {
+        #expect(try check("Figma", digest: digest, version: version).release == nil)
+    }
+    for version in ["1.3_1", "1.3,45.1"] {
+        #expect(try check("Figma", digest: digest, version: version).release?.version == "1.3")
+    }
     #expect(try !check("Other", digest: digest).canInstall)
 }
 

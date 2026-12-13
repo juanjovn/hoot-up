@@ -5,9 +5,25 @@ import Foundation
 import Security
 
 public struct RecoveryRequired: LocalizedError, Sendable {
-    let folder: String
+    public let folder: String
     public var errorDescription: String? {
         "The exchange completed, but verification failed. Automatic updates are off. Check the app and recovery copy in ~/Library/Application Support/Hoot-Up/Backups/\(folder)."
+    }
+}
+
+public enum PreviousCopy: Sendable, Equatable {
+    case archived(SavedVersion)
+    case trashed
+    case archiveUnavailable
+    case retained(String)
+
+    public var note: String? {
+        switch self {
+        case .archived: nil
+        case .trashed: "Previous copy moved to Trash."
+        case .archiveUnavailable: "Couldn’t save an archive. Previous copy moved to Trash."
+        case .retained(let id): "Previous copy kept in ~/Library/Application Support/Hoot-Up/Backups/\(id)."
+        }
     }
 }
 
@@ -23,14 +39,21 @@ public enum Installer {
 
     /// Validate the download and exercise replacement on a disposable copy.
     public static func verify(_ item: Finding, progress: Update = { _ in }) async throws {
-        try await process(item, install: false, progress: progress)
+        _ = try await process(item, install: false, keepPrevious: false, progress: progress)
     }
 
-    public static func install(_ item: Finding, progress: Update = { _ in }) async throws {
-        try await process(item, install: true, progress: progress)
+    @discardableResult
+    public static func install(_ item: Finding, keepPrevious: Bool = true, scheduledCheck: Date? = nil,
+                               progress: Update = { _ in }) async throws -> PreviousCopy {
+        guard let result = try await process(item, install: true, keepPrevious: keepPrevious,
+                                             scheduledCheck: scheduledCheck, progress: progress) else {
+            throw Issue("The app was not installed.")
+        }
+        return result
     }
 
-    private static func process(_ item: Finding, install: Bool, progress: Update) async throws {
+    private static func process(_ item: Finding, install: Bool, keepPrevious: Bool,
+                                scheduledCheck: Date? = nil, progress: Update) async throws -> PreviousCopy? {
         guard let release = item.release, !release.usesBuildAsVersion, let file = release.file,
               item.app.source == .sparkle || item.app.source == .catalog else {
             throw Issue("Use the app’s own updater.")
@@ -39,8 +62,7 @@ public enum Installer {
         try preflight(app, installing: install)
         let original = try validateSigner(at: app.url)
         let originalNode = try FileID(app.url)
-        let scratch = fm.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent("Hoot-Up-" + UUID().uuidString)
-        try fm.createDirectory(at: scratch, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        let scratch = try temporaryFolder()
         defer { cleanup(scratch) }
 
         let archive = scratch.appendingPathComponent("release." + file.kind.rawValue)
@@ -59,7 +81,9 @@ public enum Installer {
         await progress("Unpacking")
         let candidate = try stage(file.kind, archive: archive, directory: scratch, app: app)
         await progress("Verifying app")
-        let verified = try verifyCandidate(candidate, app: app, release: release, original: original)
+        let verified = try verifyCandidate(candidate, app: app, original: original) {
+            try verifyVersions($0, app: app, release: release)
+        }
         try Task.checkCancellation()
         guard install else {
             await progress("Testing replacement on a copy")
@@ -71,19 +95,23 @@ public enum Installer {
             guard Inventory.inspect(candidate)?.build == app.build else {
                 throw Issue("The test exchange failed.")
             }
-            return
+            return nil
         }
         await progress("Installing")
-        let backups = try fm.url(for: .applicationSupportDirectory, in: .userDomainMask,
-                                 appropriateFor: nil, create: true).appendingPathComponent("Hoot-Up/Backups")
-        try commit(candidate, to: app.url, backups: backups, recheck: {
-            let current = try validateSigner(at: app.url)
-            guard try FileID(app.url) == originalNode, original.hash == current.hash else {
-                throw Issue("The app changed. Check again.")
+        let installed = VerifiedUpdate(node: originalNode, app: app, signer: original)
+        return try await replace(installed, with: verified, store: .standard, scratch: scratch,
+                                 saving: keepPrevious ? release : nil, progress: progress) {
+            // A Mac can sleep between starting a download and the final exchange.
+            if let scheduledCheck, !Finding.isFreshForScheduling(scheduledCheck) {
+                throw Issue("The update check expired. Check again before installing.")
             }
-            try preflight(app, installing: true)
-        }, confirm: verified.confirm, trash: { try fm.trashItem(at: $0, resultingItemURL: nil) })
-        NSWorkspace.shared.noteFileSystemChanged(app.url.path)
+        }
+    }
+
+    private static func temporaryFolder() throws -> URL {
+        let url = fm.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent("Hoot-Up-" + UUID().uuidString)
+        try fm.createDirectory(at: url, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        return url
     }
 
     // Both rename operations preserve file IDs. Use lstat to reject a substituted link.
@@ -104,8 +132,7 @@ public enum Installer {
     /// Swap directly into a persistent recovery location. A failure before the swap
     /// leaves the original intact. A failure after it must never discard the old copy.
     static func commit(_ candidate: URL, to installed: URL, backups: URL,
-                       recheck: () throws -> Void, confirm: (URL) throws -> Void,
-                       trash: (URL) throws -> Void) throws {
+                       recheck: () throws -> Void, confirm: (URL) throws -> Void) throws -> URL {
         let prior = try FileID(installed)
         let replacement = try FileID(candidate)
         let folder = backups.appendingPathComponent(UUID().uuidString, isDirectory: true)
@@ -125,7 +152,10 @@ public enum Installer {
             try Task.checkCancellation()
             try swap(installed, backup)
         } catch {
-            try? fm.removeItem(at: folder)
+            // Only our candidate is disposable. A concurrent change to the
+            // backup path must not make us delete a different app or files.
+            if (try? FileID(backup)) == replacement { try? fm.removeItem(at: backup) }
+            _ = rmdir(folder.path)
             throw error
         }
         // Never undo a concurrent update or discard the recovery copy on uncertainty.
@@ -137,9 +167,7 @@ public enum Installer {
         } catch {
             throw RecoveryRequired(folder: folder.lastPathComponent)
         }
-        do { try trash(backup) }
-        catch { return } // The old app is already in Backups.
-        _ = rmdir(folder.path)
+        return backup
     }
 
     static func swap(_ a: URL, _ b: URL) throws {
@@ -356,13 +384,19 @@ public enum Installer {
         }
     }
 
-    private static func verifyCandidate(_ url: URL, app: LocalApp, release: Release, original: Signer) throws -> VerifiedUpdate {
+    private static func verifyCandidate(_ url: URL, app: LocalApp, original: Signer,
+                                        checkVersion: (LocalApp) throws -> Void) throws -> VerifiedUpdate {
         let node = try FileID(url)
         guard let next = Inventory.inspect(url), next.bundleID == app.bundleID, !next.wrapped,
               next.source != .store, let executable = next.executable, !executable.isEmpty, !executable.contains("/") else {
             throw Issue("The update doesn’t match the installed app.")
         }
-        try verifyVersions(next, app: app, release: release)
+        try checkVersion(next)
+        if let min = next.minimumOS {
+            guard let minimum = Version(min), minimum <= .system else {
+                throw Issue("This version requires macOS \(min).")
+            }
+        }
         let path = url.appendingPathComponent("Contents/MacOS").appendingPathComponent(executable)
         guard realFile(["Contents", "MacOS", executable], in: url), fm.isExecutableFile(atPath: path.path),
               supportsHost(path) else {
@@ -409,5 +443,132 @@ public enum Installer {
             throw Issue("Couldn’t verify the developer’s signature. Use the app’s own updater.")
         }
         return Signer(team: team, hash: hash, requirement: designated)
+    }
+}
+extension Installer {
+    public static func previousVersions() async -> [SavedVersion] {
+        VersionStore.standard.list(prune: true)
+    }
+
+    public static func recoveryFolder(_ id: String) -> URL? {
+        VersionStore.standard.emergencyFolder(id)
+    }
+
+    /// The one downgrade path. A user must select a saved ticket in History.
+    /// No remote feed can request restoration or supply a replacement archive.
+    @discardableResult
+    public static func restore(_ saved: SavedVersion, progress: Update = { _ in }) async throws -> PreviousCopy {
+        let store = VersionStore.standard
+        await progress("Checking installed app")
+        try store.validate(saved)
+        guard let app = Inventory.apps().first(where: saved.matches) else { throw VersionStore.invalid }
+        try preflight(app, installing: true)
+        let current = VerifiedUpdate(node: try FileID(app.url), app: app, signer: try validateSigner(at: app.url))
+        guard current.node.inode == saved.installedInode, current.signer.team == saved.team,
+              current.signer.hash == saved.installedHash else { throw VersionStore.invalid }
+
+        let scratch = try temporaryFolder()
+        defer { cleanup(scratch) }
+        let archive = scratch.appendingPathComponent("restore.zip")
+        await progress("Checking archive")
+        try checkSpace(available: availableBytes(scratch), required: saved.size)
+        try store.snapshot(saved, to: archive)
+        await progress("Verifying previous version")
+        let older = try unpackPrevious(archive, in: scratch, matching: app, signer: current.signer) {
+            try saved.verifyPair($0, current: app)
+        }
+        guard older.signer.hash == saved.previousHash else { throw VersionStore.invalid }
+        await progress("Restoring")
+        let copy = try await replace(current, with: older, store: store, scratch: scratch, saving: nil,
+                                     progress: progress, beforeSwap: { try store.validate(saved) })
+        store.remove(saved)
+        return copy
+    }
+
+    private static func unpackPrevious(_ archive: URL, in scratch: URL, matching app: LocalApp,
+                                       signer: Signer, check: (LocalApp) throws -> Void) throws -> VerifiedUpdate {
+        let folder = scratch.appendingPathComponent("previous", isDirectory: true)
+        try fm.createDirectory(at: folder, withIntermediateDirectories: false)
+        try run("/usr/bin/ditto", ["-x", "-k", archive.path, folder.path],
+                "Couldn’t open the previous version.", writingTo: scratch)
+        let candidate = folder.appendingPathComponent(app.url.lastPathComponent)
+        guard candidate.resolvingSymlinksInPath().path == candidate.path else { throw VersionStore.invalid }
+        return try verifyCandidate(candidate, app: app, original: signer, checkVersion: check)
+    }
+
+    private static func archive(_ backup: URL, old: VerifiedUpdate, new: VerifiedUpdate, release: Release,
+                                scratch: URL, store: VersionStore) throws -> SavedVersion {
+        let id = UUID()
+        let folder = scratch.appendingPathComponent(id.uuidString, isDirectory: true)
+        try fm.createDirectory(at: folder, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        let file = VersionStore.archive(in: folder)
+        try run("/usr/bin/ditto", ["-c", "-k", "--sequesterRsrc", "--keepParent", "--zlibCompressionLevel", "1",
+                                   backup.path, file.path], "Couldn’t save the previous version.", writingTo: scratch)
+        let fingerprint = try VersionStore.fingerprint(file)
+        // Verify a round trip before discarding the original bundle.
+        let restored = try unpackPrevious(file, in: scratch, matching: old.app, signer: new.signer) { prior in
+            guard prior.version == old.app.version, prior.build == old.app.build else { throw VersionStore.invalid }
+            try verifyVersions(new.app, app: prior, release: release)
+        }
+        guard restored.signer.hash == old.signer.hash else { throw VersionStore.invalid }
+        try Task.checkCancellation()
+        let record = SavedVersion(id: id, savedAt: Date(), path: old.app.id, bundleID: old.app.bundleID,
+                                  version: old.app.version, build: old.app.build, installedVersion: new.app.version,
+                                  installedBuild: new.app.build, installedInode: new.node.inode, team: new.signer.team,
+                                  previousHash: old.signer.hash, installedHash: new.signer.hash,
+                                  releaseVersion: release.version, releaseBuild: release.build,
+                                  size: fingerprint.size, digest: fingerprint.digest)
+        try store.publish(record, staged: folder)
+        return record
+    }
+
+    private static func replace(_ installed: VerifiedUpdate, with candidate: VerifiedUpdate,
+                                store: VersionStore, scratch: URL, saving release: Release?, progress: Update,
+                                beforeSwap: () throws -> Void = {}) async throws -> PreviousCopy {
+        let app = installed.app
+        let backup = try commit(candidate.app.url, to: app.url, backups: store.backups(), recheck: {
+            try installed.confirm(at: app.url)
+            try preflight(app, installing: true)
+            try beforeSwap()
+        }, confirm: candidate.confirm)
+        NSWorkspace.shared.noteFileSystemChanged(app.url.path)
+        // Past this point the new app is installed and verified. Cancellation
+        // or a full disk may change the backup outcome, never the install result.
+        if release != nil { await progress("Saving previous version") }
+        let outcome = try retire(backup, save: release.map { release in
+            { try archive(backup, old: installed, new: candidate, release: release, scratch: scratch, store: store) }
+        }, confirm: {
+            try candidate.confirm(at: app.url)
+            try installed.confirm(at: backup)
+        }, trash: { try fm.trashItem(at: $0, resultingItemURL: nil) })
+        if case .archived = outcome { _ = store.list(prune: true) }
+        return outcome
+    }
+
+    static func retire(_ backup: URL, save: (() throws -> SavedVersion)?, confirm: () throws -> Void,
+                       trash: (URL) throws -> Void) throws -> PreviousCopy {
+        let folder = backup.deletingLastPathComponent()
+        let archived: SavedVersion?
+        do {
+            try confirm()
+            archived = try? save?()
+            if save != nil { try confirm() }
+        } catch {
+            throw RecoveryRequired(folder: folder.lastPathComponent)
+        }
+        do {
+            let result: PreviousCopy
+            if let archived {
+                try fm.removeItem(at: backup)
+                result = .archived(archived)
+            } else {
+                try trash(backup)
+                result = save == nil ? .trashed : .archiveUnavailable
+            }
+            _ = rmdir(folder.path)
+            return result
+        } catch {
+            return .retained(folder.lastPathComponent)
+        }
     }
 }

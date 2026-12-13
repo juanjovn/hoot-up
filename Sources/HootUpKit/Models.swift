@@ -29,6 +29,7 @@ struct Version: Comparable, Sendable {
 
 public enum Source: String, Sendable, CaseIterable {
     case sparkle = "Sparkle", store = "App Store", catalog = "Cask catalog", brew = "Homebrew"
+    case chrome = "Google"
     case xcode = "Xcode", setapp = "Setapp", system = "macOS", other = "In app"
 }
 
@@ -49,6 +50,9 @@ public struct LocalApp: Identifiable, Sendable, Equatable {
     let wrapped: Bool
     let minimumOS: String?
     let executable: String?
+    // Replacement can leave every version string intact. Include the
+    // directory identity when comparing an offer to an On Quit approval.
+    var installationID: UInt64? = nil
     public var isRunning: Bool {
         !NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).isEmpty
     }
@@ -74,6 +78,7 @@ public struct Release: Sendable, Equatable {
     var manualReason: String? = nil
     var manualOnly = false
     var usesBuildAsVersion = false
+    public internal(set) var intermediate = false
     public internal(set) var xcodeOptions: [XcodeCatalog.Option] = []
     public var size: Int64? { file?.size }
     public var key: String { version + ":" + (build ?? "") }
@@ -81,6 +86,7 @@ public struct Release: Sendable, Equatable {
 
 public enum Status: Equatable, Sendable {
     case update(Release), current, managed(String), failed(String)
+    case advisory(String), recheck(String)
 }
 
 public struct Finding: Identifiable, Sendable, Equatable {
@@ -112,9 +118,14 @@ public struct Finding: Identifiable, Sendable, Equatable {
               (try? Installer.verifyVersions(next, app: app, release: release)) != nil else {
             return Finding(app: app, status: .failed("Check again to refresh the installed version"))
         }
-        return Finding(app: next, status: .current)
+        return Finding(app: next, status: release.intermediate
+                       ? .recheck("Installed a required update. Check for the next version.") : .current)
     }
-    public var checked: Bool { status == .current || release != nil }
+    public var checked: Bool {
+        if case .advisory = status { return true }
+        return status == .current || release != nil
+    }
+    public var needsCheck: Bool { if case .recheck = status { true } else { false } }
     public var permitsAuto: Bool {
         guard let r = release, r.file != nil, app.allowsAuto, !r.manualOnly, !r.usesBuildAsVersion,
               let old = Version(app.version), let new = Version(r.version) else { return false }
@@ -124,7 +135,7 @@ public struct Finding: Identifiable, Sendable, Equatable {
         switch status {
         case .current: "Up to date"
         case .update(let r): r.manualReason ?? (permitsAuto ? "Ready to install" : "Requires review")
-        case .managed(let message), .failed(let message): message
+        case .managed(let message), .failed(let message), .advisory(let message), .recheck(let message): message
         }
     }
 }

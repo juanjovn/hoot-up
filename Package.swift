@@ -9,6 +9,7 @@ let package = Package(
         .target(name: "HootUpKit"),
         .executableTarget(name: "HootUp", dependencies: ["HootUpKit"]),
         .executableTarget(name: "Check", dependencies: ["HootUpKit"]),
-        .testTarget(name: "HootUpKitTests", dependencies: ["HootUpKit"])
+        .testTarget(name: "HootUpKitTests", dependencies: ["HootUpKit"]),
+        .testTarget(name: "HootUpTests", dependencies: ["HootUp", "HootUpKit"])
     ]
 )

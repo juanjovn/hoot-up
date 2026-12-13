@@ -88,6 +88,8 @@ public enum Inventory {
             source = .store
         } else if cask != nil {
             source = .brew
+        } else if id == ChromeReleases.bundleID {
+            source = .chrome
         } else if id == "com.apple.Safari" {
             source = .system
         } else if id.hasPrefix("com.apple.") {
@@ -99,11 +101,12 @@ public enum Inventory {
         } else {
             source = .other
         }
+        let inode = (try? fm.attributesOfItem(atPath: bundle.path)[.systemFileNumber] as? NSNumber)?.uint64Value
         return LocalApp(url: url, bundleID: id, name: name, version: version, build: build, source: source,
                         cask: cask, feed: feed, key: key, allowsAuto: p["SUAllowsAutomaticUpdates"] as? Bool != false,
                         signedFeed: needsSignedFeed, bindFeed: p["SURequireFeedBundleIdentifier"] as? Bool == true,
                         wrapped: wrapped, minimumOS: minimumOS(p),
-                        executable: p["CFBundleExecutable"] as? String)
+                        executable: p["CFBundleExecutable"] as? String, installationID: inode)
     }
 
     private static func minimumOS(_ info: [String: Any]) -> String? {

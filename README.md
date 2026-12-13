@@ -54,10 +54,13 @@ Hoot-Up checks at launch and every six hours while running. Change the schedule 
 | --- | --- |
 | **Ready to update** | Review one app or a batch. Search first to narrow the batch. |
 | **In use** | Choose **On Quit** to queue an eligible update for this session. Hoot-Up never quits another app for you. |
-| **Finish elsewhere** | Follow the link to Apple, the publisher, or the app’s store. For Homebrew apps, copy the suggested command. |
-| **Couldn’t check** | See why the check failed and press **⌘R** to try again. |
+| **Finish elsewhere** | Open the store or publisher, or copy a Homebrew command. Hoot-Up reads the installed version again when you return. |
+| **Check again** | Check a new or changed app, or find the next release after a required intermediate update. |
+| **Couldn’t check** | See what went wrong. Choose **Check Again** for one app or **⌘R** for all of them. |
 
-**All Apps** includes apps with no compatible source. Click the footer to see coverage. **History** keeps the last 100 installation attempts locally. Switch tabs with **⌘1**, **⌘2**, **⌘3** and search with **⌘F**.
+Choose **••• → Check Again** on any app to refresh just its source. This leaves your scheduled checks in place. A changed app or download cancels its pending **On Quit** approval.
+
+**All Apps** includes apps with no compatible source. Click the footer to see coverage. **History** keeps your last 100 attempts and lets you [restore a previous version](#installation-and-recovery). Switch tabs with **⌘1**, **⌘2**, **⌘3** and search with **⌘F**.
 
 ### Keep track of Xcode
 
@@ -87,6 +90,7 @@ Hoot-Up looks in `/Applications`, `~/Applications`, and their Utilities and Seta
 | [Sparkle](https://sparkle-project.org/documentation/publishing/) | Reads HTTPS appcasts, including supported signed feeds. Direct installs require a full ZIP or DMG, a verified Ed25519 archive signature and a stated app version. A build number alone goes to the publisher’s updater. |
 | [Homebrew catalog](https://formulae.brew.sh/docs/api/) | On Apple silicon, selected independently installed apps can use a vendor archive matched by bundle ID, app artifact and SHA-256. No Homebrew installation required. |
 | Homebrew-managed apps | Detects Caskroom links and offers a command to copy. Homebrew remains in charge of the installation. |
+| Google Chrome | Checks Google’s [stable Mac rollout](https://developer.chrome.com/docs/web-platform/versionhistory/reference) for your processor. If Google is still serving your build, look in **All Apps**. For the offer on your Mac, choose **Chrome → About Google Chrome**. |
 | Mac App Store | Checks Apple’s public catalog for your region. Results depend on storefront, OS and account. Use [App Store automatic updates](https://support.apple.com/en-us/102629) to install them. |
 | Xcode | Checks the independent [Xcode Releases](https://xcodereleases.com/) catalog for your macOS version and processor. Downloads go through Apple. |
 | Setapp, macOS and other apps | Points you to the appropriate manager or the app itself. |
@@ -96,6 +100,8 @@ Hoot-Up looks in `/Applications`, `~/Applications`, and their Utilities and Seta
 
 The [catalog mappings](Sources/HootUpKit/Feeds.swift) can lag a publisher or contain a staged release. Hoot-Up doesn’t run cask scripts or package installers. It supports a subset of Sparkle features. Keep the vendor’s updater enabled where you need its release channels or special install steps.
 
+Google can ship several Chrome versions at once. Hoot-Up counts an update only when every active build in a complete rollout is newer than yours. The version shown is the lowest one in that rollout. Google decides which build your Mac receives. A publisher may also update components inside an app separately.
+
 The interface uses native Liquid Glass controls on macOS 26 and later, and standard Mac controls on Sequoia. The example window above uses fictional apps and static controls.
 
 </details>
@@ -104,7 +110,9 @@ The interface uses native Liquid Glass controls on macOS 26 and later, and stand
 
 Hoot-Up has no account, backend or analytics. Checking contacts the feed URLs supplied by your apps, including any query parameters. Publisher feeds and downloads may follow HTTPS redirects. Apple receives eligible App Store bundle IDs in groups of up to 20 with your region. Homebrew receives relevant cask names. If Xcode is present, Hoot-Up fetches one public release catalog and compares builds locally. It sends no installed Xcode versions to the catalog.
 
-Preferences, exclusions and attempt history stay in local defaults. Diagnostic output can include app names and versions. Review it before sharing.
+For stable Chrome, Hoot-Up requests Google’s public Mac rollout for Apple silicon or Intel. The comparison happens locally. The request omits your installed version and any device ID.
+
+Preferences, exclusions and attempt history stay in local defaults. Saved versions include a compressed copy of the previous app and local details used to verify a restore. Diagnostic output can include app names and versions. Review it before sharing.
 
 Hoot-Up never asks for Full Disk Access, Accessibility access or an Apple Account password. [App Management](https://support.apple.com/en-bw/guide/mac-help/mchl211c911f/mac) allows an app to update or delete other applications. Grant it only to software you trust. To revoke access, turn off Hoot-Up in **System Settings → Privacy & Security → App Management**.
 
@@ -112,9 +120,17 @@ Hoot-Up never asks for Full Disk Access, Accessibility access or an Apple Accoun
 
 Only closed, user-owned apps in the two top-level Applications folders are eligible. Hoot-Up runs without a privileged helper. It checks the archive before extraction, then verifies the bundle ID, versions, architecture, Developer ID, team and original [designated requirement](https://developer.apple.com/documentation/technotes/tn3127-inside-code-signing-requirements). It checks the staged signature and runs the macOS execution assessment.
 
-Hoot-Up rechecks both apps before an atomic exchange on the same volume. It checks the result before moving the old app to Trash. If the exchange can’t be confirmed, Hoot-Up stops the batch, disables automatic updates and preserves the previous app in `~/Library/Application Support/Hoot-Up/Backups`. That folder also holds old copies when Trash is unavailable.
+Hoot-Up rechecks both apps before an atomic exchange on the same volume. By default it keeps **one previous version per app for seven days**. It checks the compressed copy by unpacking and verifying it before removing the old bundle. This keeps loose app copies out of Trash and search. Only apps Hoot-Up replaces get an archive.
 
-To restore a previous version, turn off automatic updates, quit the affected app and restore its previous bundle. A successful exchange can’t guarantee runtime behavior or undo app data migrations.
+1. Quit the app. Open **History → Previous versions → Restore…**.
+2. Check the version and installation path. Restoring puts the newer copy in Trash and skips that release in Hoot-Up. Other updaters may still install it.
+3. If you want it back, choose **Unskip** in **All Apps**.
+
+**Restore only changes the app.** It cannot reverse data migrations. Older builds can lack security fixes or fail to read newer data. Hoot-Up checks the archive digest, signatures and installed copy again. A changed installation can prevent a restore.
+
+In **Settings → Previous versions**, turn off retention to use Trash for future updates. Hoot-Up removes expired archives in `~/Library/Application Support/Hoot-Up/Versions.noindex` while running or on the next launch. Clearing the attempts log leaves archives intact. If saving fails, the previous copy goes to Trash when possible.
+
+If the exchange can’t be confirmed, Hoot-Up stops the batch, turns off automatic updates and pauses that app. Open **History → Recovery needed** to inspect the installed app and its recovery copy. The separate `~/Library/Application Support/Hoot-Up/Backups` folder also holds old copies when Trash is unavailable. Routine cleanup never removes these copies.
 
 ## Contribute
 

@@ -1,0 +1,131 @@
+import Foundation
+import Testing
+@testable import HootUpKit
+@testable import HootUp
+
+private func sample(_ name: String = "Sample", from: String = "1.0", to: String = "1.1",
+                    digest: String = "original") -> Finding {
+    let path = "/Applications/\(name).app"
+    let app = LocalApp(url: URL(fileURLWithPath: path), bundleID: "test.sample", name: name,
+                       version: from, build: from, source: .catalog, cask: nil, feed: nil, key: nil,
+                       allowsAuto: true, signedFeed: false, bindFeed: false, wrapped: false,
+                       minimumOS: nil, executable: name)
+    let file = PackageFile(url: URL(string: "https://example.org/update.zip")!, proof: .sha256(digest), kind: .zip, size: nil)
+    return Finding(app: app, status: .update(Release(version: to, build: nil, notes: nil, file: file)))
+}
+
+@MainActor private func preferences(_ test: (UserDefaults) -> Void) {
+    let name = "HootUpTests-" + UUID().uuidString
+    let prefs = UserDefaults(suiteName: name)!
+    defer { prefs.removePersistentDomain(forName: name) }
+    test(prefs)
+}
+
+@Test @MainActor func changedOffersInvalidateApprovalsAndFailures() {
+    preferences { prefs in
+        let model = Library(prefs: prefs)
+        let app = sample()
+        let other = sample("Other")
+        model.apply([app, other])
+        model.pending = [app.id, other.id]
+        model.blocked = [app.id]
+        model.errors[app.id] = "App Management"
+        model.apply([other, app])
+        #expect(model.pending.count == 2 && model.errors.count == 1)
+        model.apply([sample(digest: "changed"), other])
+        #expect(model.pending == [other.id] && model.blocked.isEmpty && model.errors.isEmpty)
+        model.apply([app])
+        #expect(model.pending.isEmpty)
+        var replaced = app.app
+        replaced.installationID = 17
+        model.pending = [app.id]
+        model.apply([Finding(app: replaced, status: app.status)])
+        #expect(model.pending.isEmpty)
+    }
+}
+
+@Test @MainActor func aTargetedCheckRefreshesOnlyOneOffer() {
+    preferences { prefs in
+        let model = Library(prefs: prefs)
+        let apps = [sample(), sample("Other")]
+        let previous = Date().addingTimeInterval(-90_000)
+        model.lastScan = previous
+        model.apply(apps)
+        #expect(!model.isFresh(apps[0]) && !model.isFresh(apps[1]))
+        model.apply(apps, checkedPaths: [apps[0].id])
+        #expect(model.isFresh(apps[0]) && !model.isFresh(apps[1]))
+        #expect(model.lastScan == previous)
+        model.apply([sample(digest: "different")])
+        #expect(!model.isFresh(model.items[0]))
+        model.lastScan = Date()
+        model.apply(apps, checkedPaths: Set(apps.map(\.id)), lookupStarted: previous)
+        #expect(!model.isFresh(apps[0]) && !model.isFresh(apps[1]))
+        model.apply(apps, checkedPaths: [apps[0].id])
+        #expect(model.isFresh(apps[0]) && !model.isFresh(apps[1]))
+    }
+}
+
+@Test @MainActor func rollbackDoesNotOverrideAPreviouslySkippedRelease() {
+    preferences { prefs in
+        let a = sample()
+        let b = sample(to: "1.2")
+        prefs.set([a.id: "1.2:"], forKey: "skipped")
+        let first = Library(prefs: prefs)
+        #expect(first.isSkipped(b) && !first.isSkipped(a))
+        let saved = SavedVersion(id: UUID(), savedAt: Date(), path: a.id, bundleID: a.app.bundleID,
+                                 version: "1.0", build: "10", installedVersion: "1.1", installedBuild: "11",
+                                 installedInode: 10, team: "example", previousHash: Data([1]), installedHash: Data([2]),
+                                 releaseVersion: "1.1", releaseBuild: nil, size: 12, digest: Data())
+        first.pending = [a.id]
+        first.skipRestoredRelease(saved)
+        #expect(first.pending.isEmpty)
+        let restarted = Library(prefs: prefs)
+        #expect(restarted.isSkipped(a) && restarted.isSkipped(b))
+        restarted.apply([b])
+        #expect(restarted.updates.isEmpty)
+        restarted.skip(b)
+        #expect(restarted.isSkipped(a) && !restarted.isSkipped(b))
+        #expect(restarted.updates == [b])
+        restarted.skipped.removeAll()
+        #expect(!Library(prefs: prefs).isSkipped(a))
+    }
+}
+
+@Test @MainActor func unresolvedRecoveryStaysBlockedOnNewScansAndRelaunch() {
+    preferences { prefs in
+        let before = sample()
+        prefs.set([before.id: UUID().uuidString], forKey: "recovery")
+        let model = Library(prefs: prefs)
+        model.apply([before])
+        #expect(model.failed.count == 1 && model.ready.isEmpty && model.incomplete)
+        model.apply([])
+        #expect(!model.recovery.isEmpty && model.incomplete)
+        let restarted = Library(prefs: prefs)
+        restarted.apply([sample(to: "1.3")])
+        #expect(restarted.updates.isEmpty && restarted.failed.count == 1)
+        restarted.clearHistory()
+        #expect(!Library(prefs: prefs).recovery.isEmpty)
+    }
+}
+
+@Test @MainActor func rolloutAdvisoryAndIntermediateStepsAreNeverCountedAsUpdates() {
+    preferences { prefs in
+        let model = Library(prefs: prefs)
+        let live = Finding(app: sample("Browser").app, status: .advisory("Rolling out"))
+        let intermediate = Finding(app: sample().app, status: .recheck("Check next version"))
+        model.apply([live, intermediate])
+        #expect(model.updates.isEmpty && model.ready.isEmpty && model.elsewhere.isEmpty)
+        #expect(model.checked == 1 && model.needsCheck == [intermediate] && model.incomplete)
+        #expect(model.keepPrevious)
+        model.keepPrevious = false
+        #expect(!Library(prefs: prefs).keepPrevious)
+    }
+}
+
+@Test func batchSummaryCountsOnlyCompletedActions() {
+    let mixed = BatchResult(updated: 1, failed: 1, omitted: 2, stopped: true, backupIssue: false)
+    #expect(mixed.notice?.message == "Stopped · 1 app updated · 1 failed · 2 skipped")
+    #expect(mixed.notice?.warning == true && mixed.notice?.history == true)
+    #expect(BatchResult(updated: 0, failed: 0, omitted: 0, stopped: false, backupIssue: false).notice == nil)
+    #expect(BatchResult(updated: 1, failed: 0, omitted: 0, stopped: false, backupIssue: true).notice?.warning == true)
+}
