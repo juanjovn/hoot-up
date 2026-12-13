@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleName</key><string>Hoot-Up</string>
+    <key>CFBundleDisplayName</key><string>Hoot-Up</string>
+    <key>CFBundleExecutable</key><string>Hoot-Up</string>
+    <key>CFBundleIdentifier</key><string>com.juanjovn.HootUp</string>
+    <key>CFBundlePackageType</key><string>APPL</string>
+    <key>CFBundleShortVersionString</key><string>1.1.0</string>
+    <key>CFBundleVersion</key><string>2</string>
+    <key>LSMinimumSystemVersion</key><string>15.0</string>
+    <key>NSHighResolutionCapable</key><true/>
+    <key>NSPrincipalClass</key><string>NSApplication</string>
+    <key>NSAppBundlesUsageDescription</key><string>Hoot-Up replaces installed apps with verified updates you request or allow automatically.</string>
+</dict>
+</plist>

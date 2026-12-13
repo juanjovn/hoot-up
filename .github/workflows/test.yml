@@ -1,0 +1,22 @@
+name: Mac tests
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: macos-26
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - run: xcodebuild -version
+      - run: swift test
+      - run: bash -n Scripts/build.sh && bash -n Scripts/dmg.sh
+      - run: plutil -lint Assets/Info.plist
