@@ -38,7 +38,6 @@ for scale in 1...2 {
         text.draw(at: NSPoint(x: (600 - text.size().width)/2, y: y))
     }
     centered("Install Hoot-Up", y: 278, size: 28, weight: .bold)
-    centered("Drag the owl to Applications, then open it from there.", y: 251, size: 15, weight: .medium)
     NSColor(srgbRed: 0.36, green: 0.23, blue: 0.74, alpha: 0.85).setStroke()
     let arrow = NSBezierPath()
     arrow.lineCapStyle = .round
