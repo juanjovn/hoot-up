@@ -183,7 +183,7 @@ private struct GeneralSettings: View {
                 if status == .requiresApproval {
                     Button("Login Items…") { SMAppService.openSystemSettingsLoginItems() }
                 } else {
-                    SettingsSwitch("Open at login", isOn: Binding(get: { status == .enabled }, set: changeLogin))
+                    SettingsSwitch("Open at login", isOn: Binding(get: { status == .enabled }, set: { changeLogin($0) }))
                         .disabled(!AppLocation.canConfigure)
                 }
             }
