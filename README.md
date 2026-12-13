@@ -1,73 +1,106 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="Assets/IconDark.png">
-    <img src="Assets/Icon.png" alt="An amber owl carrying an update" width="128">
+    <img src="Assets/Icon.png" alt="" width="96" height="96">
   </picture>
 </p>
+
 <h1 align="center">Hoot-Up</h1>
-<p align="center">Check your Mac apps in one place. Update them when you’re done using them.</p>
+<p align="center">Find updates for your Mac apps. Install them now or when you quit each app.</p>
+
 <p align="center">
-  <a href="https://github.com/juanjovn/hoot-up/releases/download/v1.0/Hoot-Up-1.0.dmg"><strong>Download the DMG preview</strong></a>
-  · <a href="https://github.com/juanjovn/hoot-up/releases/tag/v1.0">Release notes and checksum</a>
-  · <a href="CONTRIBUTING.md">Build from source</a>
+  <a href="https://github.com/juanjovn/hoot-up/releases/download/v1.0-build.4/Hoot-Up-1.0-build.4.dmg"><img src="Assets/Readme/Download.svg" width="292" height="58" alt="Download Hoot-Up for Mac (.dmg)"></a>
+</p>
+<p align="center">
+  <strong>Free · 1.0 preview</strong><br>
+  macOS 15 Sequoia or later · Apple silicon and Intel<br>
+  <a href="https://github.com/juanjovn/hoot-up/releases/tag/v1.0-build.4">Release notes</a> ·
+  <a href="https://github.com/juanjovn/hoot-up/releases/download/v1.0-build.4/Hoot-Up-1.0-build.4.dmg.sha256">SHA-256</a> ·
+  <a href="CONTRIBUTING.md#build-a-local-copy">Build from source</a>
 </p>
 
-**macOS Sequoia 15 or later · Apple silicon and Intel · Free and open source**
+> [!IMPORTANT]
+> This preview is ad hoc signed and hasn’t been notarized by Apple. macOS may block it. Keep Gatekeeper enabled and [build with Xcode](CONTRIBUTING.md#build-a-local-copy) or wait for a notarized release.
 
-Hoot-Up uses native Liquid Glass controls on macOS 26 and later. Sequoia uses standard Mac controls.
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="Assets/Readme/Night.png">
+    <img src="Assets/Readme/Day.png" width="650" alt="Hoot-Up sample window showing two updates ready to review and an open app that can update on quit">
+  </picture>
+</p>
 
-> **Preview 1.0** uses an ad hoc signature and hasn’t been notarized by Apple. Gatekeeper may block the downloaded build. If that happens, [build locally with Xcode](CONTRIBUTING.md#build-a-local-copy) or wait for a notarized release. Keep your Mac’s security settings enabled.
+## Get started
 
-## Getting started
+1. **[Download the DMG](https://github.com/juanjovn/hoot-up/releases/download/v1.0-build.4/Hoot-Up-1.0-build.4.dmg)** and open it. Drag the owl into **Applications**.
+2. **Open Hoot-Up from Applications.** If the matching installer is still mounted, choose **Eject** to close it. The download stays on your Mac.
+3. **Choose Check for Updates.** Checking needs no special permissions. Use **Review Updates** to choose what to install.
 
-1. Open the DMG, drag the owl to **Applications**, eject the image and open Hoot-Up from Applications.
-2. Choose **Check for Updates** to start without special permissions. Hoot-Up checks at launch and every six hours while running. Change the schedule in Settings, or press **⌘R** at any time.
-3. To set up installation access, choose **Set Up & Check** at first launch or **Hoot-Up → App Management** later. Drag the owl from the floating guide to the App Management list. If the drop is unavailable, click **+** and select Hoot-Up. If it’s already listed, use its switch. Only you can approve or revoke access in macOS.
-4. Choose **Review Updates** to see a batch matching the current search and filter. Uncheck any apps you want to leave out of that batch. Use **On Quit** to queue an open app for this session. Hoot-Up never quits another app for you.
-5. Turn on **Auto-update** only if you want eligible closed apps updated immediately and on future checks. This is separate from App Management. Use **••• → Skip This Version** or **Exclude from Automatic Updates** to keep an app out of future automatic runs. Unchecking a review row only affects that batch.
+Hoot-Up checks at launch and every six hours while running. Change the schedule in Settings or press **⌘R**. Closing the window keeps the scheduler running if the menu bar owl is enabled. Quit Hoot-Up to stop all checks.
 
-### Reading the results
+## Work without interruptions
 
-| Group | What to do |
+| In the Updates tab | What you can do |
 | --- | --- |
-| Ready to update | Review one app or the matching batch. Some releases always require manual review. |
-| In use | Quit the app when convenient. Queue it for later if eligible. |
-| Finish elsewhere | Use the linked store, the app’s updater or the Homebrew command. These releases stay outside Hoot-Up’s batch. |
-| Couldn’t check | Look at the reason in the row. Retry the check with **⌘R**. |
+| **Ready to update** | Review one app or a batch. Search first to narrow the batch. |
+| **In use** | Choose **On Quit** to queue an eligible update for this session. Hoot-Up never quits another app for you. |
+| **Finish elsewhere** | Follow the link to Apple, the publisher, or the app’s store. For Homebrew apps, copy the suggested command. |
+| **Couldn’t check** | See why the check failed and press **⌘R** to try again. |
 
-**All Apps** includes apps with no compatible source. Click the footer to see coverage. **History** keeps the last 100 install attempts locally. Switch tabs with **⌘1**, **⌘2**, **⌘3** and search with **⌘F**.
+**All Apps** includes apps with no compatible source. Click the footer to see coverage. **History** keeps the last 100 installation attempts locally. Switch tabs with **⌘1**, **⌘2**, **⌘3** and search with **⌘F**.
 
-Closing the window keeps the scheduler running when the menu bar item is enabled. Quitting Hoot-Up stops all checks. There’s no background daemon. **Stop** cancels the batch, disables automatic updates and clears pending On Quit requests. **Open at login** is optional.
+### Keep track of Xcode
 
-## What it can update
+Hoot-Up recognizes renamed and side-by-side Xcode installations in the Applications folders. It checks for compatible stable versions by default. Turn on **Settings → Xcode → Include betas and release candidates** to see previews too.
 
-Hoot-Up looks at top-level apps in `/Applications` and `~/Applications`, plus their Utilities and Setapp folders. It skips symbolic links and itself. Version comparisons are conservative and use dotted numbers. Apps without a usable result stay separate from confirmed current apps.
+Hoot-Up uses the actual product build to avoid offering a final release identical to an installed RC. It lists a new download once, even if you keep several versions. **Apple ↗** opens [Apple Developer Downloads](https://developer.apple.com/download/all/?q=Xcode). Your toolchains and selected developer directory stay untouched.
 
-| Source | Behavior |
+### Choose how much to automate
+
+- **App Management** is optional. Choose **Set Up & Check** at first launch or **Hoot-Up → App Management** later. Drag the owl from the guide to the settings list, or click **+** and select Hoot-Up. If it’s already listed, use its switch.
+- **Auto-update** starts off. Turning it on updates eligible closed apps immediately and after future checks. Major upgrades and phased releases stay manual. Unattended offers expire after 24 hours. If checks run only at launch, press **⌘R** to refresh expired offers.
+- **Skip This Version** ignores a specific release. **Exclude from Automatic Updates** keeps an app manual. Unchecking a review row only changes that batch.
+- **Stop** cancels the batch, disables automatic updates and clears pending On Quit requests.
+
+## What Hoot-Up can check
+
+Hoot-Up looks in `/Applications`, `~/Applications`, and their Utilities and Setapp folders. It skips symbolic links and itself. It compares dotted numeric versions and keeps unknown results separate from confirmed current apps.
+
+| Source | How updates work |
 | --- | --- |
-| [Sparkle](https://sparkle-project.org/documentation/publishing/) | Reads HTTPS appcasts, including supported signed feeds. Considers compatible stable releases. Direct installs require a matching Ed25519 archive signature and a full ZIP or DMG containing the app. |
-| [Homebrew catalog](https://formulae.brew.sh/docs/api/) | On Apple silicon, selected independently installed apps can use the vendor archive identified by an exact bundle ID mapping, matching app artifact and published SHA-256. No Homebrew installation or adoption required. |
-| Homebrew-managed apps | Detects Caskroom links. Reports compatible feed or catalog versions and offers a command to copy. Hoot-Up leaves cask ownership and upgrades with Homebrew. |
-| App Store | Looks up bundle identifiers in Apple's public catalog for your Mac’s region. Results are advisory. Availability depends on storefront, OS and account. Use [App Store automatic updates](https://support.apple.com/en-us/102629) for installation. |
-| Setapp, macOS and other apps | Routes you to the appropriate manager or the app. No assumptions about the latest version. |
+| [Sparkle](https://sparkle-project.org/documentation/publishing/) | Reads HTTPS appcasts, including supported signed feeds. Direct installs require a full ZIP or DMG, a verified Ed25519 archive signature and a stated app version. A build number alone goes to the publisher’s updater. |
+| [Homebrew catalog](https://formulae.brew.sh/docs/api/) | On Apple silicon, selected independently installed apps can use a vendor archive matched by bundle ID, app artifact and SHA-256. No Homebrew installation required. |
+| Homebrew-managed apps | Detects Caskroom links and offers a command to copy. Homebrew remains in charge of the installation. |
+| Mac App Store | Checks Apple’s public catalog for your region. Results depend on storefront, OS and account. Use [App Store automatic updates](https://support.apple.com/en-us/102629) to install them. |
+| Xcode | Checks the independent [Xcode Releases](https://xcodereleases.com/) catalog for your macOS version and processor. Downloads go through Apple. |
+| Setapp, macOS and other apps | Points you to the appropriate manager or the app itself. |
 
-The supported catalog mappings live in [Feeds.swift](Sources/HootUpKit/Feeds.swift). The catalog can lag a publisher or contain a staged release. Hoot-Up doesn’t execute cask scripts or package installers. It doesn’t implement every vendor’s update policy or every Sparkle feature. Keep the vendor’s updater enabled where you need its release channels or special install steps.
+<details>
+<summary><strong>Compatibility and limitations</strong></summary>
 
-## Installation and recovery
+The [catalog mappings](Sources/HootUpKit/Feeds.swift) can lag a publisher or contain a staged release. Hoot-Up doesn’t run cask scripts or package installers. It supports a subset of Sparkle features. Keep the vendor’s updater enabled where you need its release channels or special install steps.
 
-- Hoot-Up works without a privileged helper. Only closed, user-owned apps in the two top-level Applications folders are eligible. Minor and patch releases can run automatically. Changes to the first version component, detected phased rollouts and explicit publisher restrictions require manual review or a handoff.
-- Hoot-Up verifies each archive before extraction. It checks bundle ID, versions, architecture, Developer ID, team and the original [designated requirement](https://developer.apple.com/documentation/technotes/tn3127-inside-code-signing-requirements). It checks the staged signature and runs the macOS execution assessment. Failed checks leave the installed app in place.
-- Immediately before a same-volume atomic exchange, Hoot-Up checks the original again. It sends the old copy to Trash or, if that fails, to `~/Library/Application Support/Hoot-Up/Backups`. A successful exchange does not test the new app’s runtime behavior. To restore an old version, turn off automatic updates, quit the app and restore its previous bundle. App data and migrations are outside Hoot-Up’s scope.
-- A download can time out. Retry the row or use **••• → Open** to check with the publisher. Network errors are eligible for another attempt after a fresh scan. Review other failures manually. If macOS denies replacement, use the app’s own updater or review System Settings → Privacy & Security → App Management.
+The interface uses native Liquid Glass controls on macOS 26 and later, and standard Mac controls on Sequoia. The example window above uses fictional apps and static controls.
+
+</details>
 
 ## Privacy
 
-No Hoot-Up account, backend or analytics. Checking contacts publishers at app-provided feed URLs, Apple's lookup service for App Store identifiers, and Homebrew for relevant cask tokens. Downloads contact the host specified by the source and may follow HTTPS redirects. Preferences, exclusions and attempt history stay in local defaults. Diagnostic output contains app names and versions. Review it before sharing.
+Hoot-Up has no account, backend or analytics. Checking contacts the feed URLs supplied by your apps, including any query parameters. Publisher feeds and downloads may follow HTTPS redirects. Apple receives eligible App Store bundle IDs in groups of up to 20 with your region. Homebrew receives relevant cask names. If Xcode is present, Hoot-Up fetches one public release catalog and compares builds locally. It sends no installed Xcode versions to the catalog.
 
-Hoot-Up does not ask for Full Disk Access, Accessibility, or your Apple Account password. [App Management](https://support.apple.com/en-bw/guide/mac-help/mchl211c911f/mac) allows an app to update or delete other applications. Grant it only to software you trust. To revoke access, turn off Hoot-Up in System Settings → Privacy & Security → App Management. If a replacement is denied, use the guide in the failed row and retry when ready.
+Preferences, exclusions and attempt history stay in local defaults. Diagnostic output can include app names and versions. Review it before sharing.
 
-## Development
+Hoot-Up never asks for Full Disk Access, Accessibility access or an Apple Account password. [App Management](https://support.apple.com/en-bw/guide/mac-help/mchl211c911f/mac) allows an app to update or delete other applications. Grant it only to software you trust. To revoke access, turn off Hoot-Up in **System Settings → Privacy & Security → App Management**.
 
-The project uses SwiftUI, AppKit and Swift Package Manager with no runtime package dependencies. The [build guide](CONTRIBUTING.md) covers Xcode, tests, disposable verification and disk images. Report bugs through [Issues](https://github.com/juanjovn/hoot-up/issues) and sensitive problems through [private disclosure](SECURITY.md).
+## Installation and recovery
+
+Only closed, user-owned apps in the two top-level Applications folders are eligible. Hoot-Up runs without a privileged helper. It checks the archive before extraction, then verifies the bundle ID, versions, architecture, Developer ID, team and original [designated requirement](https://developer.apple.com/documentation/technotes/tn3127-inside-code-signing-requirements). It checks the staged signature and runs the macOS execution assessment.
+
+Hoot-Up rechecks both apps before an atomic exchange on the same volume. It checks the result before moving the old app to Trash. If the exchange can’t be confirmed, Hoot-Up stops the batch, disables automatic updates and preserves the previous app in `~/Library/Application Support/Hoot-Up/Backups`. That folder also holds old copies when Trash is unavailable.
+
+To restore a previous version, turn off automatic updates, quit the affected app and restore its previous bundle. A successful exchange can’t guarantee runtime behavior or undo app data migrations.
+
+## Contribute
+
+[Build and test](CONTRIBUTING.md) · [Report a bug](https://github.com/juanjovn/hoot-up/issues) · [Report a security issue privately](SECURITY.md)
 
 The code and documentation use the [MIT license](LICENSE). The [owl artwork and branding](Assets/NOTICE.md) are reserved separately. [Artwork sources and credits](Assets/README.md) include the editable Icon Composer document.

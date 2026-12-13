@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="292" height="58" viewBox="0 0 292 58" role="img" aria-labelledby="label">
+  <title id="label">Download for Mac (.dmg)</title>
+  <defs>
+    <linearGradient id="glass" x2="0.22" y2="1">
+      <stop stop-color="#7953ef"/>
+      <stop offset="0.5" stop-color="#5a41db"/>
+      <stop offset="1" stop-color="#4931be"/>
+    </linearGradient>
+    <linearGradient id="rim" x2="0" y2="1">
+      <stop stop-color="#ded9ff" stop-opacity=".85"/>
+      <stop offset=".5" stop-color="#9985ff" stop-opacity=".45"/>
+      <stop offset="1" stop-color="#aea2ff" stop-opacity=".75"/>
+    </linearGradient>
+  </defs>
+  <rect x="1" y="1" width="290" height="56" rx="28" fill="url(#glass)" stroke="url(#rim)" stroke-width="1.6"/>
+  <g fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M33 17v15m-6-6 6 6 6-6M23 32v4a3 3 0 0 0 3 3h14a3 3 0 0 0 3-3v-4"/>
+  </g>
+  <g font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" fill="#fff" text-anchor="middle" font-weight="600">
+    <text x="131" y="35" font-size="18" letter-spacing="-.3">Download for Mac</text>
+    <rect x="218" y="16" width="55" height="26" rx="13" fill="#251873" fill-opacity=".52" stroke="url(#rim)" stroke-width=".7"/>
+    <text x="245" y="33.5" font-size="13" letter-spacing=".6">DMG</text>
+  </g>
+</svg>
