@@ -24,7 +24,7 @@ struct Preferences: View {
                         Text("At launch only").tag(0)
                     }
                     Toggle("Show in menu bar", isOn: $showMenu)
-                    Toggle("Open at login", isOn: Binding(get: { login }, set: changeLogin))
+                    Toggle("Open at login", isOn: Binding(get: { login }, set: { changeLogin($0) }))
                         .disabled(!AppLocation.canConfigure)
                     if let problem { Text(problem).font(.callout).foregroundStyle(.secondary) }
                 } footer: {

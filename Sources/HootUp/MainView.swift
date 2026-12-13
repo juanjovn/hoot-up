@@ -44,7 +44,7 @@ struct MainView: View {
                 .buttonStyle(.plain).foregroundStyle(.secondary).font(.callout)
                 .popover(isPresented: $coverage) { Coverage(model: model) }
                 Spacer()
-                Toggle("Auto-update", isOn: Binding(get: { model.automatic }, set: model.setAuto))
+                Toggle("Auto-update", isOn: Binding(get: { model.automatic }, set: { model.setAuto($0) }))
                     .toggleStyle(.switch).controlSize(.small).font(.callout.weight(.medium))
                     .disabled(AppLocation.isTransient)
                     .help("Automatically update eligible apps after they close")
@@ -54,7 +54,9 @@ struct MainView: View {
         .ignoresSafeArea(.container, edges: .top)
         .frame(minWidth: 565, minHeight: 535)
         .onChange(of: model.page) { _, _ in model.query = ""; filter = nil }
-        .sheet(isPresented: $model.welcome, onDismiss: model.dismissWelcome) { Welcome(onContinue: model.allowChecks) }
+        .sheet(isPresented: $model.welcome, onDismiss: { model.dismissWelcome() }) {
+            Welcome(onContinue: { model.allowChecks() })
+        }
         .sheet(isPresented: $model.settings) { Preferences(model: model) }
         .alert("Turn on automatic updates?", isPresented: $model.confirmAuto) {
             Button("Turn On") { model.confirmAuto = false; model.automatic = true; model.runScheduled() }
