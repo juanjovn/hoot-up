@@ -4,15 +4,15 @@
     <title>Hoot-Up</title>
     <sparkle:bundleIdentifier>com.juanjovn.HootUp</sparkle:bundleIdentifier>
     <item>
-      <title>Hoot-Up 1.1.2 (build 10)</title>
-      <sparkle:version>10</sparkle:version>
-      <sparkle:shortVersionString>1.1.2</sparkle:shortVersionString>
+      <title>Hoot-Up 1.1.3 (build 11)</title>
+      <sparkle:version>11</sparkle:version>
+      <sparkle:shortVersionString>1.1.3</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
-      <enclosure url="https://github.com/juanjovn/hoot-up/releases/download/v1.1.2-build.10/Hoot-Up-1.1.2-build.10.dmg" length="9244022" sparkle:edSignature="6orMDz6rzWCHSz3WfiO7P5FP7lHzwWtCrPRfeQaKeRkkAmZvFNtpMiy67aG0Z2sHmoe9gQfN67j3VNOxSyDrAA==" type="application/octet-stream"/>
+      <enclosure url="https://github.com/juanjovn/hoot-up/releases/download/v1.1.3-build.11/Hoot-Up-1.1.3-build.11.dmg" length="9291034" sparkle:edSignature="MWtp9qm4sPuqK+k20fXcHSGTyCfCeK3NMXDgoVkdzVIZuZAnuzR4P3pr7fw2tmMNWbxbnUDqkF2yA1c4CIvcAQ==" type="application/octet-stream"/>
     </item>
   </channel>
 </rss>
 <!-- sparkle-signatures:
-edSignature: n0c7iMU/1p+TCWxWf0arhGmsUskAte9Rp5RNQcOEZWZhW3/VXdJBwDj9fMcaFw3oXdZJr6OjOLWqNRPCu9CYAQ==
+edSignature: UcwcUXwMe5mrJBFoKrkijPzpsDWoEQVj23gnudT+sOovMue/anUAqqpVjp7NhKUDBSdscf8bXapch0B7Iee6CQ==
 length: 799
 -->
