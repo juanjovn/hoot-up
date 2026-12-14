@@ -75,7 +75,7 @@ import Foundation
         guard try Installer.FileID(backups).device == old.node.device, new.node.device == old.node.device,
               parent == getppid() else { throw SelfUpdateBundle.location }
         try Task.checkCancellation()
-        send(SelfUpdateStep.ready.rawValue)
+        send(try RestartReceipt.readyMessage(in: scratch))
         var answer = approval.makeAsyncIterator()
         guard await answer.next() == true else { return }
         try Task.checkCancellation()

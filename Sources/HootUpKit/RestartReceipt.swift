@@ -7,7 +7,7 @@ import Foundation
 struct RestartReceipt {
     private let directory: URL
     private let build: String
-    private let id: UUID
+    let id: UUID
     private var request: URL { directory.appendingPathComponent("restart-request") }
     private var response: URL { directory.appendingPathComponent("restart-ready") }
     private var confirmation: URL { directory.appendingPathComponent("restart-confirmed") }
@@ -27,10 +27,29 @@ struct RestartReceipt {
         self.id = id
     }
 
-    init(directory: URL, build: String) throws {
-        guard let id = UUID(uuidString: String(directory.lastPathComponent.dropFirst("Hoot-Up-".count))) else {
+    // The existing private scratch UUID links the old app's preference
+    // checkpoint to one confirmed launch. No settings travel on the wire.
+    static func identifier(in directory: URL) throws -> UUID {
+        guard let id = UUID(uuidString: String(directory.lastPathComponent.dropFirst("Hoot-Up-".count))),
+              directory.lastPathComponent == "Hoot-Up-" + id.uuidString else {
             throw HootRelease.invalid
         }
+        return id
+    }
+
+    static func readyMessage(in directory: URL) throws -> String {
+        "ready " + (try identifier(in: directory)).uuidString
+    }
+
+    static func readyID(_ message: String) -> UUID? {
+        let prefix = "ready "
+        guard message.hasPrefix(prefix), let id = UUID(uuidString: String(message.dropFirst(prefix.count))),
+              message == prefix + id.uuidString else { return nil }
+        return id
+    }
+
+    init(directory: URL, build: String) throws {
+        let id = try Self.identifier(in: directory)
         try self.init(directory: directory, build: build, id: id)
         try Data(build.utf8).write(to: request, options: .withoutOverwriting)
     }
@@ -56,6 +75,15 @@ struct RestartReceipt {
     }
 
     func finished(_ pid: pid_t) -> Bool { matches(consumed, "\(build)-\(pid)") }
+
+    // The helper removes the old app after seeing restart-finished. Give it
+    // a chance to finish before asking macOS about the new login item.
+    func waitForCleanup() async {
+        for _ in 0..<15 {
+            guard matches(request, build) else { return }
+            do { try await Task.sleep(for: .milliseconds(100)) } catch { return }
+        }
+    }
 
     func quitNormally(_ pid: pid_t) -> Bool {
         received(from: pid) && matches(quit, "\(build)-\(pid)")
@@ -89,7 +117,7 @@ struct RestartReceipt {
 }
 
 extension HootRelease {
-    public enum Restart: Sendable { case updated, interrupted, unconfirmed }
+    public enum Restart: Sendable { case updated(UUID), interrupted, unconfirmed }
 
     public static var restarting: Bool {
         enabled && ["--hoot-relaunched", "--hoot-update-interrupted"].contains(CommandLine.arguments.dropFirst().first ?? "")
@@ -109,7 +137,10 @@ extension HootRelease {
         // Don't announce success or complete a normal Quit while the helper
         // could still interpret that exit as a failed launch and roll back.
         for _ in 0..<150 {
-            if receipt.consume(pid) { return .updated }
+            if receipt.consume(pid) {
+                await receipt.waitForCleanup()
+                return .updated(receipt.id)
+            }
             do { try await Task.sleep(for: .milliseconds(100)) } catch { break }
         }
         return .unconfirmed

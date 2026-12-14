@@ -34,6 +34,9 @@ struct BatchResult {
 
 @MainActor @Observable final class Library {
     private let prefs: UserDefaults
+    let loginItem: LoginItem
+    var reviewAfterUpdate = false
+    private(set) var reviewLogin = false
     var items = [Finding]()
     var page: Page = .updates
     var query = ""
@@ -83,16 +86,43 @@ struct BatchResult {
     var confirmHootUp = false
     private var hootCheck: Task<Void, Never>?
     private(set) var retention: PreviousVersionPolicy = .archive
-    private(set) var recovery = [String: String]() { didSet { prefs.set(recovery, forKey: "recovery") } }
+    @ObservationIgnored private var loadingPreferences = false
+    private(set) var recovery = [String: String]() {
+        didSet { if !loadingPreferences { prefs.set(recovery, forKey: "recovery") } }
+    }
     private(set) var checking: String?
     private(set) var restoring = false
     var skipped = [String: Set<String>]() {
-        didSet { prefs.set(skipped.mapValues { $0.sorted() }, forKey: "skipped") }
+        didSet { if !loadingPreferences { prefs.set(skipped.mapValues { $0.sorted() }, forKey: "skipped") } }
     }
-    var excluded = Set<String>() { didSet { prefs.set(Array(excluded), forKey: "excluded") } }
+    var excluded = Set<String>() {
+        didSet { if !loadingPreferences { prefs.set(Array(excluded), forKey: "excluded") } }
+    }
     var pending = Set<String>()
-    var automatic = false { didSet { prefs.set(automatic, forKey: "automatic") } }
-    var hours = 6 { didSet { prefs.set(hours, forKey: "hours") } }
+    private var choices: AppChoices
+    var automatic: Bool {
+        get { choices.automatic }
+        set {
+            choices.automatic = newValue && recovery.isEmpty
+            prefs.set(choices.automatic, forKey: "automatic")
+        }
+    }
+    var showMenu: Bool {
+        get { choices.showMenu }
+        set { choices.showMenu = newValue; prefs.set(newValue, forKey: "showMenu") }
+    }
+    var hideDockWhenClosed: Bool {
+        get { choices.hideDockWhenClosed }
+        set { choices.hideDockWhenClosed = newValue; prefs.set(newValue, forKey: "hideDockWhenClosed") }
+    }
+
+    // SwiftUI can remove the menu extra when the process is going away.
+    // Only a change in an active session represents a user's preference.
+    func menuExtraChanged(_ inserted: Bool) {
+        guard !starting, !quitting, updatingHootUp == nil, inserted != showMenu else { return }
+        showMenu = inserted
+    }
+    var hours = 6 { didSet { if !loadingPreferences { prefs.set(hours, forKey: "hours") } } }
     private(set) var starting = true
     private var started = false
     private var allowed = false
@@ -162,15 +192,25 @@ struct BatchResult {
                 elsewhere.isEmpty ? nil : "\(elsewhere.count) to finish elsewhere"].compactMap { $0 }.joined(separator: "  ·  ")
     }
 
-    init(prefs: UserDefaults = .standard) {
+    init(prefs: UserDefaults = .standard, loginItem: LoginItem = LoginItem()) {
         self.prefs = prefs
+        self.loginItem = loginItem
+        choices = AppChoices(prefs)
         prefs.register(defaults: ["hours": 6])
+        loadUpdatePreferences()
+    }
+
+    // The scanner must see the exclusions and recovery holds from the same
+    // launch as the Auto-update switch. Reading should never seed empty lists.
+    private func loadUpdatePreferences() {
+        loadingPreferences = true
+        defer { loadingPreferences = false }
+        let updates = UpdatePreferences(prefs)
         hours = prefs.integer(forKey: "hours")
-        retention = PreviousVersionPolicy(prefs)
-        recovery = prefs.dictionary(forKey: "recovery") as? [String: String] ?? [:]
-        automatic = prefs.bool(forKey: "allowedChecks") && prefs.bool(forKey: "automatic")
-        excluded = Set(prefs.stringArray(forKey: "excluded") ?? [])
-        skipped = UpdatePreferences(prefs).skipped
+        retention = updates.previousVersions
+        recovery = updates.recovery
+        excluded = updates.excluded
+        skipped = updates.skipped
         history = UpdateEvent.recent(prefs)
         lastReplacement = ReplacementResult.load(prefs)
     }
@@ -208,24 +248,44 @@ struct BatchResult {
             let restart = await HootRelease.acknowledgeRestart()
             restartWait = nil
             guard !quitting else { return }
-            finishStarting()
-            if restart == .updated {
-                notice = Notice(message: "Hoot-Up updated to \(HootRelease.installedLabel).")
-            } else if restart == .interrupted {
+            finishStarting(after: restart)
+            if case .interrupted = restart {
                 hootInterrupted = true
                 notice = Notice(message: "Hoot-Up couldn’t finish updating. Your previous version is open.", warning: true)
-            } else if restart == .unconfirmed {
+            } else if case .unconfirmed = restart {
                 notice = Notice(message: "Hoot-Up \(HootRelease.installedLabel) opened, but the restart couldn’t be confirmed.", warning: true)
             }
         }
     }
 
-    private func finishStarting() {
-        starting = false
+    func restoreSettings(after restart: HootRelease.Restart?, build: Int?, installed: Bool) {
+        guard installed else { return }
+        guard case .updated(let id) = restart else {
+            prefs.removeObject(forKey: RelaunchSettings.key)
+            return
+        }
+        // The helper has confirmed the new process. Read again before the
+        // first scan, including when upgrading from a pre-checkpoint build.
+        prefs.synchronize()
+        let saved = RelaunchSettings.consume(in: prefs, id: id, build: build)
+        choices = AppChoices(prefs)
+        loadUpdatePreferences()
+        guard prefs.bool(forKey: "allowedChecks") else { return }
+        if saved?.automaticPaused == true && recovery.isEmpty {
+            notice = Notice(message: "Your update rules changed. Review exclusions, skipped versions and storage before turning Auto-update back on.", warning: true)
+        }
+        reviewLogin = loginItem.afterUpdate(wasEnabled: saved?.loginEnabled)
+        reviewAfterUpdate = true
+    }
+
+    private func finishStarting(after restart: HootRelease.Restart? = nil) {
+        let build = (Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String).flatMap(Int.init)
+        restoreSettings(after: restart, build: build, installed: HootRelease.installed && !AppLocation.isTransient)
         allowed = !AppLocation.isTransient && prefs.bool(forKey: "allowedChecks")
+        starting = false
         welcome = !allowed
         refreshOpen()
-        if allowed { refreshVersions(); scan() }
+        if allowed { refreshVersions(); scan(preservingNotice: true) }
         scheduler = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
             Task { @MainActor in
                 self?.refreshVersionsIfDue()
@@ -251,6 +311,7 @@ struct BatchResult {
 
     func allowChecks(welcomeNotice: Notice? = nil, setUpInstalls: Bool = false) {
         guard !AppLocation.isTransient else { return }
+        if !prefs.bool(forKey: "allowedChecks") { automatic = false }
         self.welcomeNotice = welcomeNotice
         showSetupAfterWelcome = setUpInstalls
         prefs.set(true, forKey: "allowedChecks")
@@ -521,13 +582,13 @@ struct BatchResult {
         }
     }
 
-    func scan() {
+    func scan(preservingNotice: Bool = false) {
         guard canCheck else { return }
         refreshJournal()
         checkHootUp()
         lastXcodePreviews = prefs.bool(forKey: "includeXcodePreviews")
         scanning = true
-        notice = nil
+        if !preservingNotice { notice = nil }
         scanned = 0
         total = 0
         let startedAt = Date()
@@ -592,13 +653,18 @@ struct BatchResult {
         updatingHootUp = .preparing
         worker = Task {
             do {
-                try await release.prepare { [weak self] step in await self?.reportSelfUpdate(step) }
+                try await release.prepare(beforeRelaunch: { [self] id in
+                    guard !quitting, allowed else { throw CancellationError() }
+                    try RelaunchSettings.save(in: prefs, id: id, build: release.build, choices: choices,
+                                              loginEnabled: loginItem.enabledBeforeUpdate())
+                }) { [weak self] step in await self?.reportSelfUpdate(step) }
                 // The child has authenticated the entire replacement. Only now
                 // can we leave the current process and let it perform the swap.
                 updatingHootUp = .relaunching
                 worker = nil
                 if !quitting { NSApp.terminate(nil) }
             } catch {
+                prefs.removeObject(forKey: RelaunchSettings.key)
                 updatingHootUp = nil
                 worker = nil
                 if Task.isCancelled { return }

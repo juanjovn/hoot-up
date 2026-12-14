@@ -10,6 +10,8 @@ struct ReplacementResult: Codable, Equatable {
     private let location: String
     private static let key = "lastGUIReplacement"
 
+    var isCurrentBuild: Bool { build == HootRelease.installedLabel }
+
     init(allowed: Bool, date: Date = Date()) {
         self.allowed = allowed
         self.date = date
@@ -20,7 +22,7 @@ struct ReplacementResult: Codable, Equatable {
     static func load(_ prefs: UserDefaults) -> ReplacementResult? {
         guard let data = prefs.data(forKey: key),
               let result = try? JSONDecoder().decode(Self.self, from: data),
-              result.build == HootRelease.installedLabel, result.location == Bundle.main.bundlePath,
+              result.location == Bundle.main.bundlePath,
               result.date <= Date() else { return nil }
         return result
     }

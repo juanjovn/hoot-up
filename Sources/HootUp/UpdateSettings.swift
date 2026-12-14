@@ -83,22 +83,26 @@ private struct AppManagementCard: View {
 
     private var title: String {
         guard let result else { return "Not checked yet" }
+        if !result.isCurrentBuild { return result.allowed ? "Allowed before update" : "Denied before update" }
         return result.allowed ? "Last replacement allowed" : "Last replacement denied"
     }
 
     private var icon: String {
         guard let result else { return "questionmark.circle.fill" }
+        if !result.isCurrentBuild { return "clock.arrow.circlepath" }
         return result.allowed ? "checkmark.circle.fill" : "xmark.circle.fill"
     }
 
     private var color: Color {
         guard let result else { return .secondary }
+        if !result.isCurrentBuild { return .secondary }
         return result.allowed ? .green : .red
     }
 
     private var detail: String {
         guard AppLocation.canConfigure else { return "Open Hoot-Up from Applications to set this up." }
         if result == nil { return "Turn this on for installs and restores. After your first attempt, the result appears here." }
+        if result?.isCurrentBuild == false { return "This result is from an earlier version. macOS may ask again. Check the switch in System Settings." }
         if result?.allowed == false { return "Check Hoot-Up’s switch in System Settings, then try the update or restore again." }
         return "Access can vary by app. View the current switch in System Settings."
     }

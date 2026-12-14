@@ -149,11 +149,6 @@ struct SettingsSwitch: View {
 
 private struct GeneralSettings: View {
     @Bindable var model: Library
-    @Environment(\.scenePhase) private var phase
-    @AppStorage("showMenu") private var showMenu = true
-    @AppStorage("hideDockWhenClosed") private var hideDock = false
-    @State private var status: SMAppService.Status = .notRegistered
-    @State private var problem: String?
 
     var body: some View {
         SettingsGroup {
@@ -167,49 +162,54 @@ private struct GeneralSettings: View {
                 }.labelsHidden().pickerStyle(.menu).frame(width: 137)
             }
             SettingsRule()
-            SettingsRow("Show in menu bar", showMenu ? "Keep Hoot-Up running when you close the window." : "Closing the window quits Hoot-Up.",
+            SettingsRow("Show in menu bar", model.showMenu ? "Keep Hoot-Up running when you close the window." : "Closing the window quits Hoot-Up.",
                         icon: "menubar.rectangle", tint: .blue) {
-                SettingsSwitch("Show in menu bar", isOn: $showMenu)
+                SettingsSwitch("Show in menu bar", isOn: $model.showMenu)
             }
             SettingsRule()
-            SettingsRow("Hide Dock icon when closed", showMenu ? "Reopen from the menu bar to bring it back." : "Turn on Show in menu bar first.",
+            SettingsRow("Hide Dock icon when closed", model.showMenu ? "Reopen from the menu bar to bring it back." : "Turn on Show in menu bar first.",
                         icon: "dock.rectangle", tint: .purple) {
                 SettingsSwitch("Hide Dock icon when closed", isOn: Binding(
-                    get: { showMenu && hideDock }, set: { hideDock = $0 }
-                )).disabled(!showMenu)
+                    get: { model.showMenu && model.hideDockWhenClosed }, set: { model.hideDockWhenClosed = $0 }
+                )).disabled(!model.showMenu)
             }
             SettingsRule()
-            SettingsRow("Open at login", loginHint, icon: "power", tint: .teal) {
-                if status == .requiresApproval {
-                    Button("Login Items…") { SMAppService.openSystemSettingsLoginItems() }
-                } else {
-                    SettingsSwitch("Open at login", isOn: Binding(get: { status == .enabled }, set: { changeLogin($0) }))
-                        .disabled(!AppLocation.canConfigure)
-                }
-            }
-        }
-        .onChange(of: phase, initial: true) { _, _ in
-            if AppLocation.canConfigure { status = SMAppService.mainApp.status }
+            LoginItemRow(item: model.loginItem)
         }
         SettingsGroup {
             HootUpdateSettings(model: model).padding(.horizontal, 12).padding(.vertical, 10)
         }
     }
+}
+
+struct LoginItemRow: View {
+    let item: LoginItem
+    var afterUpdate = false
+    @Environment(\.scenePhase) private var phase
 
     private var loginHint: String {
         if !AppLocation.canConfigure { return "Open Hoot-Up from Applications to set this up." }
-        if let problem { return problem }
-        if status == .requiresApproval { return "Allow Hoot-Up in System Settings → Login Items." }
+        if item.status == .requiresApproval { return "Allow Hoot-Up in System Settings → Login Items." }
+        if item.status == .notFound { return "macOS couldn’t find the login item. Check System Settings." }
+        if let problem = item.problem { return problem }
+        if afterUpdate && item.status == .notRegistered {
+            return "Currently off. Turn it on to start Hoot-Up when you sign in."
+        }
         return "Start Hoot-Up when you sign in to your Mac."
     }
 
-    private func changeLogin(_ on: Bool) {
-        do {
-            if on { try SMAppService.mainApp.register() }
-            else { try SMAppService.mainApp.unregister() }
-            problem = nil
-        } catch { problem = error.localizedDescription }
-        status = SMAppService.mainApp.status
+    var body: some View {
+        SettingsRow("Open at login", loginHint, icon: "power", tint: .green) {
+            if item.status == .requiresApproval || item.status == .notFound {
+                Button("Login Items…") { SMAppService.openSystemSettingsLoginItems() }
+            } else {
+                SettingsSwitch("Open at login", isOn: Binding(get: { item.status == .enabled }, set: { item.change($0) }))
+                    .disabled(!AppLocation.canConfigure || item.status == nil)
+            }
+        }
+        .onChange(of: phase, initial: true) { _, _ in
+            if AppLocation.canConfigure { item.refresh() }
+        }
     }
 }
 

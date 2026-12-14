@@ -16,7 +16,7 @@ Quitting another app always needs an explicit review. Approval is tied to a spec
 
 The optional command is a user-owned link in `~/.local/bin`. Keep this folder private to your account. Hoot-Up leaves existing commands and shell startup files alone. Run the CLI without elevated privileges. Review terminal output before sharing it, including JSON, which can reveal local paths, app names and versions.
 
-App Management in Settings reports the last allowed or denied app replacement from this build of Hoot-Up. The result can differ by target app and may change after you edit permissions. Hoot-Up never writes to another app as a permission probe. Use **Manage…** to inspect the current macOS setting.
+App Management in Settings reports the last allowed or denied replacement at this installation path. It labels results from an earlier build as historical. The result can differ by target app and may change after you edit permissions. Hoot-Up never writes to another app as a permission probe. Use **Manage…** to inspect the current macOS setting.
 
 Archive cleanup uses the same lock as installation and restoration. It verifies the selected records and archive digests, and leaves unrelated files and recovery folders alone. The optional **Don’t keep a copy** policy takes effect after confirmation. It applies to future verified updates from the app and CLI, including unattended installs. Restores still move the displaced app to Trash.
 
@@ -27,5 +27,7 @@ Official builds starting with 1.0 build 7 contain an Ed25519 public key. The cor
 These previews use ad hoc macOS code signing. Apple has not notarized them. The first installation is a trust decision. Use the official release page, keep Gatekeeper enabled and stop if macOS reports malware or damage. A checksum from the same download page alone cannot establish who published the update.
 
 The helper runs without elevation, checks its parent, stages a matching bundle, and waits for approval and process exit. Once a Developer ID release is installed, a replacement must keep its signing identity and pass the macOS assessment. The self-update path is separate from checks for other publishers.
+
+Starting with 1.1.3, the app saves a single-use copy of selected preferences in local defaults before approving a replacement. Recovery requires a confirmed relaunch with the same request ID, target build and app path within five minutes. It respects explicit off selections, checks automatic update rules and leaves approval for network checks and App Management untouched. Hoot-Up can retry a previously active login registration once if macOS reports it missing. A request for approval goes to the user. An [ad hoc signature identifies one build](https://developer.apple.com/documentation/technotes/tn3127-inside-code-signing-requirements), so macOS can require fresh consent even with a valid update signature.
 
 Report suspected signing-key loss or misuse privately. Maintainers should pause releases and publish recovery instructions through an independently verified channel. Anyone who suspects compromise should avoid in-app installation and verify a fresh installer independently.

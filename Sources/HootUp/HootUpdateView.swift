@@ -1,6 +1,51 @@
 import SwiftUI
 import HootUpKit
 
+/// This card is local to the confirmed relaunch. The previous build knew
+/// nothing about login intent, so offer a choice instead of guessing.
+struct HootUpdateReview: View {
+    let model: Library
+
+    private var summary: String {
+        let auto = model.automatic ? "Auto-update on" : "Auto-update off"
+        let dock = model.showMenu && model.hideDockWhenClosed ? "Dock icon hidden on close" : "Dock icon visible"
+        let login = !model.reviewLogin && model.loginItem.status == .enabled ? " · Opens at login" : ""
+        return "\(auto) · \(dock)\(login)"
+    }
+
+    private var reviewAccess: Bool {
+        if let result = model.lastReplacement { return !result.isCurrentBuild || !result.allowed }
+        return true
+    }
+
+    var body: some View {
+        SettingsGroup {
+            SettingsRow("Updated to Hoot-Up \(HootRelease.installedLabel)", summary,
+                        icon: "checkmark", tint: .hootIndigo) {
+                Button { model.reviewAfterUpdate = false } label: {
+                    Image(systemName: "xmark").frame(width: 24, height: 24)
+                }
+                .buttonStyle(.plain).foregroundStyle(.secondary)
+                .accessibilityLabel("Dismiss update summary")
+            }
+            if model.reviewLogin {
+                SettingsRule()
+                LoginItemRow(item: model.loginItem, afterUpdate: true)
+                    .disabled(model.updatingHootUp != nil)
+            }
+            if reviewAccess {
+                SettingsRule()
+                SettingsRow("App Management", "macOS may ask again before Hoot-Up can update apps.",
+                            icon: "lock.shield.fill", tint: .teal) {
+                    Button("Review…") { AccessGuide.show() }
+                        .accessibilityLabel("Review App Management")
+                        .disabled(model.updatingHootUp != nil)
+                }
+            }
+        }
+    }
+}
+
 struct HootUpdateView: View {
     @Bindable var model: Library
 

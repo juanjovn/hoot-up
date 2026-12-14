@@ -40,7 +40,6 @@ import HootUpKit
 struct HootUpApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     @State private var library = Library()
-    @AppStorage("showMenu") private var showMenu = true
 
     var body: some Scene {
         Window("Hoot-Up", id: "main") {
@@ -83,10 +82,10 @@ struct HootUpApp: App {
             }
         }
 
-        MenuBarExtra(isInserted: Binding(get: { showMenu }, set: { inserted in
+        MenuBarExtra(isInserted: Binding(get: { library.showMenu }, set: { inserted in
             // The user can also remove the menu extra outside our Settings.
-            if !inserted { delegate.primary.foreground() }
-            showMenu = inserted
+            library.menuExtraChanged(inserted)
+            if !library.showMenu { delegate.primary.foreground() }
         })) {
             QuickMenu(model: library, main: delegate.primary)
         } label: {

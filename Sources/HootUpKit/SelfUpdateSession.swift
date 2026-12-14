@@ -18,7 +18,8 @@ public enum SelfUpdateStep: String, Sendable {
 extension HootRelease {
     /// The helper accepts a signed public release, never paths or shell commands.
     /// Closing the anonymous input pipe before approval cancels preparation.
-    public func prepare(progress: @Sendable (SelfUpdateStep) async -> Void) async throws {
+    public func prepare(beforeRelaunch: @MainActor @Sendable (UUID) throws -> Void,
+                        progress: @Sendable (SelfUpdateStep) async -> Void) async throws {
         guard Self.installed else { throw SelfUpdateBundle.location }
         guard try await Self.check() == self else {
             throw Issue("The available release changed. Check Hoot-Up again.")
@@ -51,7 +52,16 @@ extension HootRelease {
         try await withTaskCancellationHandler {
             for try await line in output.bytes.lines {
                 try Task.checkCancellation()
-                guard let step = SelfUpdateStep(rawValue: line), step != .relaunching else {
+                if let id = RestartReceipt.readyID(line) {
+                    await progress(.ready)
+                    try Task.checkCancellation()
+                    try await beforeRelaunch(id)
+                    try Task.checkCancellation()
+                    try input.write(contentsOf: Data("install\n".utf8))
+                    // The helper still requires the actual parent process to exit.
+                    return
+                }
+                guard let step = SelfUpdateStep(rawValue: line), step != .ready, step != .relaunching else {
                     switch line {
                     case "network": throw Issue("Couldn’t download Hoot-Up. Check your connection and try again.")
                     case "space": throw Issue("Free up space on this Mac to install Hoot-Up.")
@@ -60,12 +70,6 @@ extension HootRelease {
                     }
                 }
                 await progress(step)
-                if step == .ready {
-                    try Task.checkCancellation()
-                    try input.write(contentsOf: Data("install\n".utf8))
-                    // The helper still requires the actual parent process to exit.
-                    return
-                }
             }
             try Task.checkCancellation()
             throw Issue("The relaunch helper stopped. Check Hoot-Up again.")

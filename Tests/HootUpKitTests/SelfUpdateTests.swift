@@ -113,6 +113,14 @@ private struct SignedFixture {
     let directory = try Installer.temporaryFolder()
     defer { Installer.cleanup(directory) }
     let receipt = try RestartReceipt(directory: directory, build: "8")
+    let message = try RestartReceipt.readyMessage(in: directory)
+    #expect(RestartReceipt.readyID(message) == receipt.id)
+    #expect(receipt.arguments == ["--hoot-relaunched", receipt.id.uuidString])
+    for invalid in ["ready", "ready ", "ready " + directory.path, message + " extra",
+                    "ready 00000000-0000-0000-0000-00000000000a",
+                    "other " + receipt.id.uuidString] {
+        #expect(RestartReceipt.readyID(invalid) == nil)
+    }
     #expect(!receipt.received(from: 123))
     #expect(RestartReceipt.acknowledge(["--hoot-relaunched", directory.path], build: "8", pid: 123) == nil)
     #expect(RestartReceipt.acknowledge(receipt.arguments + ["extra"], build: "8", pid: 123) == nil)

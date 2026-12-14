@@ -128,6 +128,9 @@ struct MainView: View {
     }
 
     @ViewBuilder private var updates: some View {
+        if model.reviewAfterUpdate && model.query.isEmpty {
+            HootUpdateReview(model: model).padding(.vertical, 8)
+        }
         let failures = model.failed.filter(model.matches)
         let changed = model.needsCheck.filter(model.matches)
         let showSelf = (model.hootRelease != nil || model.hootError != nil || model.checkingHootUp || model.hootInterrupted || model.updatingHootUp != nil) &&

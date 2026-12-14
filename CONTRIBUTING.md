@@ -61,6 +61,7 @@ Keep the private key out of Git, build logs, and CI. Never sign an unreviewed ch
 - For menu bar changes, test closing and reopening the window, minimizing it, hiding the app, removing the menu item and quitting during a batch. Keep a way back into the app whenever it is running.
 - For storage changes, cover filtered and bulk deletion, a new copy arriving after confirmation, an altered archive, interrupted cleanup and settings shared with the CLI. Verify the legacy off setting still means Trash.
 - For Hoot-Up updates, use a throwaway bundle ID, isolated Applications and support folders, and a disposable key. Test a successful relaunch, an intentional immediate Quit, a modified DMG, cancellation, and exits both before and after the first window appears.
+- For preference changes, check an upgrade from 1.1.2 without a saved login choice and a newer upgrade with one. Test both on and off, a stale receipt, changed exclusions and a pending macOS approval. Inject a test login service and isolated defaults. Never change real login items or privacy permissions to run these tests.
 
 ## Pull requests
 

@@ -59,6 +59,11 @@ Hoot-Up checks at launch and every six hours while running. Change the schedule 
 
 From **1.0 build 7**, official copies check for a new Hoot-Up alongside your other apps. You can also choose **Hoot-Up → Check for Hoot-Up Updates…**. When a release is available, review its notes and choose **Install & Relaunch**. Hoot-Up always waits for your click, even with Auto-update on.
 
+After a successful relaunch, **Updates** shows your Auto-update and Dock settings. Two settings depend on macOS.
+
+- **Open at login** — If you’re upgrading from 1.1.2 or earlier, check the switch in the update summary or **Settings → General**. Starting with 1.1.3, Hoot-Up remembers whether it was registered immediately before an in-app update. If that registration disappears, it tries once to restore it. If macOS needs approval, choose **Login Items…**.
+- **App Management** — macOS may ask you to approve each new preview because these builds use ad hoc signatures. Choose **Review…** to check Hoot-Up’s switch in System Settings. You can also use **Hoot-Up → App Management…** at any time.
+
 The app checks signatures on both the release information and the DMG before opening it. The new copy must start successfully before the previous copy is removed. If the new copy fails to launch, Hoot-Up tries to reopen the previous version. If macOS blocks the update, use the [manual installer](#install-hoot-up).
 
 ## Work without interruptions
@@ -95,7 +100,7 @@ Hoot-Up never runs that command, handles your Apple credentials, replaces a tool
 
 ### Choose how much to automate
 
-- **App Management** lets Hoot-Up update or delete other apps. The Auto-update switch is separate. **Settings → Privacy** shows when macOS last allowed or denied a replacement from the Mac app. Choose **Manage…** to see the current switch in macOS. Terminal may have different permissions.
+- **App Management** lets Hoot-Up update or delete other apps. The Auto-update switch is separate. **Settings → Privacy** shows the last replacement result from the Mac app and labels results from earlier versions. Choose **Manage…** to see the current switch in macOS. Terminal may have different permissions.
 - **Auto-update** starts off. Enable it in the main window or **Settings → Updates**. Hoot-Up updates eligible closed apps as soon as Settings closes and after future checks. Major upgrades and phased releases stay manual. Unattended offers expire after 24 hours. If checks run only at launch, press **⌘R** to refresh expired offers.
 - **Skip This Version** ignores a specific release. **Exclude from Automatic Updates** keeps an app manual. Unchecking a review row only changes that batch.
 - **Stop** cancels the batch, disables automatic updates and clears pending On Quit requests.
